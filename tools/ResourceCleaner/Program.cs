@@ -20,7 +20,7 @@ var builder = new ConfigurationBuilder()
 var config = builder.Build();
 
 
-var env = "prod";
+var env = "yt01";
 ProfileDbSettings postgreSqlSettings = new();
 var dbSettingsSection = config.GetRequiredSection($"ProfileDbSettings-{env}");
 dbSettingsSection.Bind(postgreSqlSettings);
@@ -52,13 +52,14 @@ else if (loadMode)
         var editionCodeRef = matchingResource.ResourceReferences.Find(r_ref => r_ref.ReferenceSource == "Altinn2" && r_ref.ReferenceType == "ServiceEditionCode");
         return editionCodeRef != null && matchingResource.Identifier.ToLower().EndsWith($"{resourceId.ToLower()}-{editionCodeRef.Reference}");
     }
+    static string ExtractEditionCodeFromResourceIdentifier(string identifier) => identifier.Split("-")[^1];
 
     // Collect results in different groups as we process Profile's resource IDs
     List<string> profileResourceIdsMatchingAFIncludeList = [];
     List<string> profileResourceIdsMatchingAFExcludeList = [];
     Dictionary<string, List<ServiceResource>> serviceResourcesMatchingRests = [];
     List<string> profileResourceIdsWithoutAnyMatchesInRR = [];
-    Dictionary<string, List<string>> safeMappingCandidates = [];
+    Dictionary<string, string> safeMappingCandidates = [];
     int numOfProfileIdsNotMatchingRRIdentifier = 0;
 
 
@@ -80,7 +81,7 @@ else if (loadMode)
         }
         else // The profile-stored resource-ID does not match any identifier in RRs resource-list. Proceed to look at the A2 reference of RR resources
         {
-            List<string> safeMappingCandidateBuilder = [];
+            List<ServiceResource> safeMappingCandidateBuilder = [];
             List<ServiceResource> unsafeMappingCandidateBuilder = [];
             numOfProfileIdsNotMatchingRRIdentifier++;
 
@@ -96,7 +97,7 @@ else if (loadMode)
             {
                 if (IsSafeMappingCandidate(pr, matchingResource))
                 {
-                    safeMappingCandidateBuilder.Add(matchingResource.Identifier);
+                    safeMappingCandidateBuilder.Add(matchingResource);
                 }
                 else
                 {
@@ -111,7 +112,7 @@ else if (loadMode)
 
             if (safeMappingCandidateBuilder.Count > 0)
             {
-                safeMappingCandidates[pr] = safeMappingCandidateBuilder;
+                safeMappingCandidates[pr] = safeMappingCandidateBuilder.MaxBy(r => int.Parse(ExtractEditionCodeFromResourceIdentifier(r.Identifier)))!.Identifier;
             }
         }
     });

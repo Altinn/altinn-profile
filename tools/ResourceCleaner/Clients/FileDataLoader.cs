@@ -31,11 +31,10 @@ public static class FileDataLoader
         foreach (var line in lines)
         {
             string[] parts = line.Split(" ");
-            string a2ServiceCode = parts[0];
-            string mappingCandidates = parts[1];
+            string a2ServiceCode = parts[0].Trim();
+            string targetResourceId = parts[1].Trim();
 
-            List<string> candidates = [.. mappingCandidates.Split(",")];
-            resultBuilder.Add(new Mapping { A2ServiceCode = a2ServiceCode, SafeMappingCandidates = candidates });
+            resultBuilder.Add(new Mapping { A2ServiceCode = a2ServiceCode, TargetResourceId = targetResourceId });
         }
 
         return resultBuilder;

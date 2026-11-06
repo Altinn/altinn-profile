@@ -3,11 +3,11 @@
 2497 brg-migratedcorrespondence-2497-1
 2499 brg-migratedcorrespondence-2499-1
 2762 svv-migratedcorrespondence-2762-201109
-2772 skd-migratedcorrespondence-2772-110914,skd-migratedcorrespondence-2772-120301,skd-migratedcorrespondence-2772-120309,skd-migratedcorrespondence-2772-140313
+2772 skd-migratedcorrespondence-2772-140313
 3017 brg-migratedcorrespondence-3017-2012
 3102 skd-migratedcorrespondence-3102-120420
 3128 nve-migratedcorrespondence-3128-1
-3170 pat-migratedcorrespondence-3170-1,pat-migratedcorrespondence-3170-2
+3170 pat-migratedcorrespondence-3170-2
 3467 skd-migratedcorrespondence-3467-130311
 3476 skd-migratedcorrespondence-3476-130314
 3657 brg-migratedcorrespondence-3657-1
@@ -15,7 +15,7 @@
 3684 bk-migratedcorrespondence-3684-1
 3702 ks-migratedcorrespondence-3702-1
 3728 skd-migratedcorrespondence-3728-130106
-3737 skd-migratedcorrespondence-3737-140122,skd-migratedcorrespondence-3737-140627
+3737 skd-migratedcorrespondence-3737-140627
 3808 skd-migratedcorrespondence-3808-140427
 3831 bft-migratedcorrespondence-3831-2
 3833 bft-migratedcorrespondence-3833-1
@@ -36,7 +36,7 @@ FMALT nav-migratedcorrespondence-fmalt-1
 LTOAAR skd-migratedcorrespondence-ltoaar-1
 NAVK27 nav-migratedcorrespondence-navk27-1
 NAVK37 nav-migratedcorrespondence-navk37-1
-SKDPSA skd-migratedcorrespondence-skdpsa-1,skd-migratedcorrespondence-skdpsa-2,skd-migratedcorrespondence-skdpsa-3
+SKDPSA skd-migratedcorrespondence-skdpsa-3
 SKDSLN skd-migratedcorrespondence-skdsln-2
 SKORT skd-migratedcorrespondence-skort-1
 SMGODK brg-migratedcorrespondence-smgodk-1
