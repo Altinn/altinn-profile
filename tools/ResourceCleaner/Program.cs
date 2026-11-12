@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using ResourceCleaner.Clients;
 using ResourceCleaner.Models;
 using System.Text;
+using System.Diagnostics.CodeAnalysis;
 
 // #if DEBUG
 // args = ["-u"];
@@ -20,7 +21,7 @@ var builder = new ConfigurationBuilder()
 var config = builder.Build();
 
 
-var env = "yt01";
+var env = "at23";
 ProfileDbSettings postgreSqlSettings = new();
 var dbSettingsSection = config.GetRequiredSection($"ProfileDbSettings-{env}");
 dbSettingsSection.Bind(postgreSqlSettings);
@@ -31,6 +32,16 @@ ProfileClient profileClient = new(postgreSqlSettings.ConnectionString, postgreSq
 if (updateMode)
 {
     List<Mapping> mappings = await FileDataLoader.LoadSafeMappingResults(env);
+    List<string> oldCodes = [];
+    List<string> newCodes = [];
+    mappings.ForEach(m =>
+    {
+        oldCodes.Add(m.A2ServiceCode);
+        newCodes.Add(m.TargetResourceId);
+    });
+
+    await WriteAffectedRowsToFile(oldCodes);
+
     // TODO: perform DB update operations for the safe mappings
 }
 
@@ -148,3 +159,8 @@ else
     Console.Write("No mode set - rerun with either -l or -u flag");
 }
 
+async Task WriteAffectedRowsToFile(List<string> oldCodes)
+{
+    List<UserPartyContactInfoResource> affectedRows = await profileClient.GetAffectedRows(oldCodes);
+    await FileWriter.WriteAsync(env, "update-backup.txt", affectedRows.Select(r => $"{r.UserPartyContactInfoResourceId} {r.UserPartyContactInfoId} {r.ResourceId}"));
+}
