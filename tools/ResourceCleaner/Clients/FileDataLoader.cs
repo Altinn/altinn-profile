@@ -30,6 +30,11 @@ public static class FileDataLoader
 
         foreach (var line in lines)
         {
+            if (string.IsNullOrEmpty(line.Trim()))
+            {
+                continue;
+            }
+
             string[] parts = line.Split(" ");
             string a2ServiceCode = parts[0].Trim();
             string targetResourceId = parts[1].Trim();
