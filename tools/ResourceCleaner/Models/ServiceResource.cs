@@ -73,6 +73,15 @@ public class ServiceResource
     /// </summary>
     [JsonPropertyName("authorizationReference")]
     public List<AuthorizationReference> AuthorizationReferences { get; set; } = [];
+
+    public ResourceReference? A2ServiceEditionCode
+    {
+        get
+        {
+            ResourceReference? element = ResourceReferences.Find(r_ref => r_ref.ReferenceSource == "Altinn2" && r_ref.ReferenceType == "ServiceEditionCode");
+            return element;
+        }
+    }
 }
 
 /// <summary>

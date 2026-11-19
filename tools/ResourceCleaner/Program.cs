@@ -6,7 +6,6 @@ using Microsoft.Extensions.Configuration;
 using ResourceCleaner.Clients;
 using ResourceCleaner.Models;
 using System.Text;
-using System.Diagnostics.CodeAnalysis;
 
 // #if DEBUG
 // args = ["-u"];
@@ -21,7 +20,7 @@ var builder = new ConfigurationBuilder()
 var config = builder.Build();
 
 
-var env = "at23";
+var env = "tt02";
 ProfileDbSettings postgreSqlSettings = new();
 var dbSettingsSection = config.GetRequiredSection($"ProfileDbSettings-{env}");
 dbSettingsSection.Bind(postgreSqlSettings);
@@ -31,6 +30,19 @@ ProfileClient profileClient = new(postgreSqlSettings.ConnectionString, postgreSq
 
 if (updateMode)
 {
+    bool dryRunMode = !args.Contains("--commit");
+    string commitModeWarning = $"*** COMMIT MODE: changes will be written to {env} ***";
+    Console.WriteLine($"Selected env is '{env}' with update mode");
+    Console.WriteLine($"({(dryRunMode ? "Dry run" : commitModeWarning)})");
+    Console.WriteLine($"Confirm continuation by feeding {env} into the console.");
+    string? input = Console.ReadLine()?.Trim();
+
+    if (!string.Equals(input, env, StringComparison.OrdinalIgnoreCase))
+    {
+        Console.WriteLine("Did not confirm. Exiting..");
+        return;
+    }
+
     List<Mapping> mappings = await FileDataLoader.LoadSafeMappingResults(env);
     List<string> oldCodes = [];
     List<string> newCodes = [];
@@ -42,7 +54,12 @@ if (updateMode)
 
     await WriteAffectedRowsToFile(oldCodes);
 
-    // TODO: perform DB update operations for the safe mappings
+
+    var mappingResult = await profileClient.ApplyMappingsAsync(oldCodes, newCodes, dryRunMode);
+    string deleteLeaderStr = dryRunMode ? "Will delete" : "Deleted";
+    string updateLeaderStr = dryRunMode ? "Will update" : "Updated";
+    Console.WriteLine($"{deleteLeaderStr}: {mappingResult.DuplicatesDeleted} rows");
+    Console.WriteLine($"{updateLeaderStr}: {mappingResult.RowsUpdated} rows");
 }
 
 else if (loadMode)
@@ -60,10 +77,9 @@ else if (loadMode)
     List<ServiceResource> FindServiceResourceMatchesOnA2Ref(string profileResourceId) => [.. RR_resources_with_A2_servicecode_refs.FindAll(serviceResource => serviceResource.ResourceReferences.Any(r_ref => r_ref.ReferenceSource == "Altinn2" && r_ref.ReferenceType == "ServiceCode" && r_ref.Reference == profileResourceId)).OrderBy(s => s.Identifier)];
     static bool IsSafeMappingCandidate(string resourceId, ServiceResource matchingResource)
     {
-        var editionCodeRef = matchingResource.ResourceReferences.Find(r_ref => r_ref.ReferenceSource == "Altinn2" && r_ref.ReferenceType == "ServiceEditionCode");
+        var editionCodeRef = matchingResource.A2ServiceEditionCode;
         return editionCodeRef != null && matchingResource.Identifier.ToLower().EndsWith($"{resourceId.ToLower()}-{editionCodeRef.Reference}");
     }
-    static string ExtractEditionCodeFromResourceIdentifier(string identifier) => identifier.Split("-")[^1];
 
     // Collect results in different groups as we process Profile's resource IDs
     List<string> profileResourceIdsMatchingAFIncludeList = [];
@@ -123,7 +139,7 @@ else if (loadMode)
 
             if (safeMappingCandidateBuilder.Count > 0)
             {
-                safeMappingCandidates[pr] = safeMappingCandidateBuilder.MaxBy(r => int.Parse(ExtractEditionCodeFromResourceIdentifier(r.Identifier)))!.Identifier;
+                safeMappingCandidates[pr] = safeMappingCandidateBuilder.MaxBy(r => int.Parse(r.A2ServiceEditionCode!.Reference))!.Identifier;
             }
         }
     });
@@ -150,7 +166,7 @@ else if (loadMode)
     // Write the resulting groups to different files
     await FileWriter.WriteAsyncWithLeadStr(env, "profile-resource-IDs-AF-included.txt", "ProfileDB resource-IDs that match AFs include-list", profileResourceIdsMatchingAFIncludeList);
     await FileWriter.WriteAsyncWithLeadStr(env, "profile-resource-IDs-AF-excluded.txt", "ProfileDB resource-IDs that match AFs exclude-list", profileResourceIdsMatchingAFExcludeList);
-    await FileWriter.WriteAsync(env, "profile-safe-mapping-candidates.txt", safeMappingCandidates.Select(kvPair => $"{kvPair.Key} {string.Join(",", kvPair.Value)}"));
+    await FileWriter.WriteAsync(env, "profile-safe-mapping-candidates.txt", safeMappingCandidates.Select(kvPair => $"{kvPair.Key} {kvPair.Value}"));
     await FileWriter.WriteAsync(env, "profile-unsafe-mapping-candidates.txt", unsafeMappableResourceIds.Select(kvPair => $"{kvPair.Key} - {string.Join(", ", kvPair.Value.Select(sr => sr.Identifier))}"));
     await FileWriter.WriteAsyncWithLeadStr(env, "profile-resource-IDs-not-in-RR-not-mappable.txt", "ProfileDB resource-IDs that have no match in RRs resourcelist, neither as identifier nor as a2-servicecode-ref:", profileResourceIdsWithoutAnyMatchesInRR);
 }
@@ -162,5 +178,6 @@ else
 async Task WriteAffectedRowsToFile(List<string> oldCodes)
 {
     List<UserPartyContactInfoResource> affectedRows = await profileClient.GetAffectedRows(oldCodes);
-    await FileWriter.WriteAsync(env, "update-backup.txt", affectedRows.Select(r => $"{r.UserPartyContactInfoResourceId} {r.UserPartyContactInfoId} {r.ResourceId}"));
+    var currentDateTime = $"{DateTime.UtcNow:yyyy-MM-ddTHHmmssZ}";
+    await FileWriter.WriteAsync(env, $"update-backup-{currentDateTime}.txt", affectedRows.Select(r => $"{r.UserPartyContactInfoResourceId} {r.UserPartyContactInfoId} {r.ResourceId}"));
 }

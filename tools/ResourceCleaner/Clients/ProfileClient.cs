@@ -19,6 +19,31 @@ internal partial class ProfileClient
         ORDER BY user_party_contact_info_resource_id ASC
     """;
 
+    private const string _deleteDuplicateCandidates = """
+        WITH mapping(old_id, new_id) AS (SELECT * FROM unnest($1::text[], $2::text[]))
+        DELETE FROM professional_notification_settings.user_party_contact_info_resources r
+        USING mapping m
+        WHERE r.resource_id = m.old_id
+        AND (
+            -- this contact info already has the target identifier
+            EXISTS (SELECT 1 FROM professional_notification_settings.user_party_contact_info_resources x
+                    WHERE x.user_party_contact_info_id = r.user_party_contact_info_id
+                    AND x.resource_id = m.new_id)
+            -- or there's an earlier row with the same old code for this contact info
+            OR EXISTS (SELECT 1 FROM professional_notification_settings.user_party_contact_info_resources x
+                    WHERE x.user_party_contact_info_id = r.user_party_contact_info_id
+                        AND x.resource_id = m.old_id
+                        AND x.user_party_contact_info_resource_id < r.user_party_contact_info_resource_id)
+        );
+    """;
+
+    private const string _updateResourceIds = """
+        UPDATE professional_notification_settings.user_party_contact_info_resources r
+        SET resource_id = m.new_id
+        FROM unnest($1::text[], $2::text[]) AS m(old_id, new_id)
+        WHERE r.resource_id = m.old_id;
+    """;
+
     private readonly NpgsqlDataSource _dataSource;
     private readonly int _commandTimeoutSeconds;
 
@@ -43,19 +68,13 @@ internal partial class ProfileClient
         }
 
         return distinctResourceIds;
-
-        // Read all rows from DB
-        // Init different lists:
-        //   resourcesMatchingIdentifier
-        //   otherResourcesNotMatchingIdentifier
-
     }
 
     internal async Task<List<UserPartyContactInfoResource>> GetAffectedRows(List<string> oldCodes)
     {
         await using NpgsqlCommand pgcom = _dataSource.CreateCommand(_getUserPartyContactInfoResourceWithResourceIdInArray);
         pgcom.CommandTimeout = _commandTimeoutSeconds;
-        pgcom.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Varchar, oldCodes.ToArray());
+        pgcom.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Text, oldCodes.ToArray());
         List<UserPartyContactInfoResource> resources = [];
         await using NpgsqlDataReader reader = await pgcom.ExecuteReaderAsync();
         while (await reader.ReadAsync())
@@ -66,4 +85,36 @@ internal partial class ProfileClient
 
         return resources;
     }
+
+    internal async Task<MappingResult> ApplyMappingsAsync(List<string> oldCodes, List<string> newCodes, bool dryRun)
+    {
+        await using NpgsqlConnection conn = await _dataSource.OpenConnectionAsync();
+        await using NpgsqlTransaction tx = await conn.BeginTransactionAsync();
+
+        int duplicatesDeleted = await ExecuteMappingCommandAsync(_deleteDuplicateCandidates, conn, tx, oldCodes, newCodes);
+        int rowsUpdated = await ExecuteMappingCommandAsync(_updateResourceIds, conn, tx, oldCodes, newCodes);
+
+        if (dryRun)
+        {
+            await tx.RollbackAsync();
+        }
+        else
+        {
+            await tx.CommitAsync();
+        }
+
+        return new MappingResult(duplicatesDeleted, rowsUpdated);
+    }
+
+    private async Task<int> ExecuteMappingCommandAsync(string sql, NpgsqlConnection conn, NpgsqlTransaction tx, List<string> oldCodes, List<string> newCodes)
+    {
+        await using NpgsqlCommand cmd = new(sql, conn, tx);
+        cmd.CommandTimeout = _commandTimeoutSeconds;
+        cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Text, oldCodes.ToArray());
+        cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Text, newCodes.ToArray());
+        return await cmd.ExecuteNonQueryAsync();
+    }
 }
+
+internal record MappingResult(int DuplicatesDeleted, int RowsUpdated);
+
