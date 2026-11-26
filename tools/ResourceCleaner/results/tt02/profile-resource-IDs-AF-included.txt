@@ -20,6 +20,8 @@ app_skd_a2-3117-121003
 app_skd_a2-4223-160307
 app_skm_personopplysningsblankett-nsm
 app_ssb_a2-2437-1
+app_ssb_a2-3999-1
+app_ssb_a2-3999-99999
 app_ssb_a2-5631-2
 app_ssb_ra0666-01
 app_ssb_ra0666-02

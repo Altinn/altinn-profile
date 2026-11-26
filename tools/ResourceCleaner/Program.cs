@@ -68,7 +68,7 @@ else if (loadMode)
     List<string> distinctProfileResourceIds = await profileClient.GetDistinctUserPartyResourceIdsAsync();
     List<ServiceResource> RR_resources_displayed_to_users = await FileDataLoader.LoadResourcesOfType($"af-included-{env}"); // The subset of resources that AF display
     List<ServiceResource> RR_resources_not_displayed = await FileDataLoader.LoadResourcesOfType($"af-excluded-{env}"); // The subset of resources that AF filter out, not displayed in UI
-    List<ServiceResource> RR_resources_with_A2_servicecode_refs = [.. RR_resources_displayed_to_users.Where(ResourceHasA2Ref), .. RR_resources_not_displayed.Where(ResourceHasA2Ref)]; // The subset of resources that contain an A2 service code reference
+    List<ServiceResource> RR_resources_with_A2_servicecode_refs = [.. RR_resources_displayed_to_users.Where(ResourceHasA2Ref)]; // The subset of AF-displayed resources that contain an A2 service code reference
 
     // Helper methods
     static bool ResourceHasA2Ref(ServiceResource resource) => resource.ResourceReferences.Any(r_ref => r_ref.ReferenceSource == "Altinn2" && r_ref.ReferenceType == "ServiceCode");

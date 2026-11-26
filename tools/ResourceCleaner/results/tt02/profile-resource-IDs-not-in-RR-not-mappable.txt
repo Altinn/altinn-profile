@@ -43,9 +43,13 @@ ProfileDB resource-IDs that have no match in RRs resourcelist, neither as identi
 4380
 4456
 4468
+4484
 4496
+4574
 4576
 4596
+4601
+4629
 4669
 4745
 4765
@@ -56,7 +60,9 @@ ProfileDB resource-IDs that have no match in RRs resourcelist, neither as identi
 4944
 4983
 5047
+5065
 5076
+5128
 5250
 5251
 5279
