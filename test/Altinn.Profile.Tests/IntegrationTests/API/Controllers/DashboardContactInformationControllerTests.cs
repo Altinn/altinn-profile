@@ -1137,6 +1137,208 @@ namespace Altinn.Profile.Tests.IntegrationTests.API.Controllers
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         }
 
+        [Fact]
+        public async Task GetNotificationSettings_WhenUserHasResourcesSelected_ReturnsOnlyForSelectedServices()
+        {
+            // Arrange
+            string orgNumber = "123456789";
+            string nin = "09861797993";
+            Guid partyUuid = Guid.NewGuid();
+
+            SetupRegisterUserBySsnAndOrganizationLookups(CreateRegisterPersonWithUser(1001, nin, "John Doe"), new Dictionary<Guid, string> { [partyUuid] = orgNumber });
+
+            _factory.ProfessionalNotificationsRepositoryMock
+                .Setup(r => r.GetNotificationAddressAsync(1001, partyUuid, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new UserPartyContactInfo
+                {
+                    UserId = 1001,
+                    PartyUuid = partyUuid,
+                    EmailAddress = "user@example.com",
+                    LastChanged = _testTime,
+                    UserPartyContactInfoResources = [new() { ResourceId = "app_example" }, new() { ResourceId = "other_resource" }]
+                });
+
+            // Act
+            HttpResponseMessage response = await SendNotificationSettingsRequestAsync(orgNumber, nin);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var result = await ReadNotificationSettingsAsync(response);
+            Assert.Equal(orgNumber, result.OrganizationNumber);
+            Assert.True(result.HasContactInformation);
+            Assert.True(result.OnlyForSelectedServices);
+            Assert.Equal(["urn:altinn:resource:app_example", "urn:altinn:resource:other_resource"], result.ResourceIncludeList);
+        }
+
+        [Fact]
+        public async Task GetNotificationSettings_WhenUserHasContactInfoWithoutResources_ReturnsNotOnlyForSelectedServices()
+        {
+            // Arrange
+            string orgNumber = "123456789";
+            string nin = "09861797993";
+            Guid partyUuid = Guid.NewGuid();
+
+            SetupRegisterUserBySsnAndOrganizationLookups(CreateRegisterPersonWithUser(1001, nin, "John Doe"), new Dictionary<Guid, string> { [partyUuid] = orgNumber });
+
+            _factory.ProfessionalNotificationsRepositoryMock
+                .Setup(r => r.GetNotificationAddressAsync(1001, partyUuid, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new UserPartyContactInfo
+                {
+                    UserId = 1001,
+                    PartyUuid = partyUuid,
+                    EmailAddress = "user@example.com",
+                    LastChanged = _testTime,
+                    UserPartyContactInfoResources = []
+                });
+
+            // Act
+            HttpResponseMessage response = await SendNotificationSettingsRequestAsync(orgNumber, nin);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var result = await ReadNotificationSettingsAsync(response);
+            Assert.True(result.HasContactInformation);
+            Assert.False(result.OnlyForSelectedServices);
+            Assert.Empty(result.ResourceIncludeList);
+        }
+
+        [Fact]
+        public async Task GetNotificationSettings_WhenUserHasNoContactInfoForOrg_ReturnsOkWithoutContactInformation()
+        {
+            // Arrange
+            string orgNumber = "123456789";
+            string nin = "09861797993";
+            Guid partyUuid = Guid.NewGuid();
+
+            SetupRegisterUserBySsnAndOrganizationLookups(CreateRegisterPersonWithUser(1001, nin, "John Doe"), new Dictionary<Guid, string> { [partyUuid] = orgNumber });
+
+            _factory.ProfessionalNotificationsRepositoryMock
+                .Setup(r => r.GetNotificationAddressAsync(1001, partyUuid, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((UserPartyContactInfo)null);
+
+            // Act
+            HttpResponseMessage response = await SendNotificationSettingsRequestAsync(orgNumber, nin);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var result = await ReadNotificationSettingsAsync(response);
+            Assert.False(result.HasContactInformation);
+            Assert.False(result.OnlyForSelectedServices);
+            Assert.Empty(result.ResourceIncludeList);
+        }
+
+        [Fact]
+        public async Task GetNotificationSettings_WhenUserNotFound_ReturnsNotFound()
+        {
+            // Arrange
+            string orgNumber = "123456789";
+            SetupRegisterUserBySsnAndOrganizationLookups(null, new Dictionary<Guid, string> { [Guid.NewGuid()] = orgNumber });
+
+            // Act
+            HttpResponseMessage response = await SendNotificationSettingsRequestAsync(orgNumber, "09861797993");
+
+            // Assert
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+
+        [Fact]
+        public async Task GetNotificationSettings_WhenPersonHasNoAltinnUser_ReturnsNotFound()
+        {
+            // Arrange
+            string orgNumber = "123456789";
+            string nin = "09861797993";
+            SetupRegisterUserBySsnAndOrganizationLookups(CreateRegisterPerson(1001, nin, "John Doe"), new Dictionary<Guid, string> { [Guid.NewGuid()] = orgNumber });
+
+            // Act
+            HttpResponseMessage response = await SendNotificationSettingsRequestAsync(orgNumber, nin);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+
+        [Fact]
+        public async Task GetNotificationSettings_WhenOrganizationNotFound_ReturnsNotFound()
+        {
+            // Arrange
+            string nin = "09861797993";
+            SetupRegisterUserBySsnAndOrganizationLookups(CreateRegisterPersonWithUser(1001, nin, "John Doe"), new Dictionary<Guid, string>());
+
+            // Act
+            HttpResponseMessage response = await SendNotificationSettingsRequestAsync("123456789", nin);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+
+        [Theory]
+        [InlineData("1234567890", "123456789")] // NIN too short
+        [InlineData("098617979931", "123456789")] // NIN too long
+        [InlineData("abcdefghijk", "123456789")] // NIN not numeric
+        [InlineData("09861797993", "12345678")] // Org number too short
+        [InlineData("09861797993", "abcdefghi")] // Org number not numeric
+        public async Task GetNotificationSettings_WithInvalidIdentifiers_ReturnsBadRequest(string nin, string orgNumber)
+        {
+            // Act
+            HttpResponseMessage response = await SendNotificationSettingsRequestAsync(orgNumber, nin);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+
+        [Fact]
+        public async Task GetNotificationSettings_WithoutNationalIdentityNumberHeader_ReturnsBadRequest()
+        {
+            // Arrange
+            HttpClient client = _factory.CreateClient();
+            HttpRequestMessage httpRequestMessage = CreateAuthorizedRequestWithScope(
+                new(HttpMethod.Get, "/profile/api/v1/dashboard/users/organizations/123456789/notificationsettings"));
+
+            // Act
+            HttpResponseMessage response = await client.SendAsync(httpRequestMessage, TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+
+        [Fact]
+        public async Task GetNotificationSettings_WithoutRequiredScope_ReturnsForbidden()
+        {
+            // Arrange
+            HttpClient client = _factory.CreateClient();
+            HttpRequestMessage httpRequestMessage = new(HttpMethod.Get, "/profile/api/v1/dashboard/users/organizations/123456789/notificationsettings");
+            httpRequestMessage.Headers.Add("NationalIdentityNumber", "09861797993");
+            httpRequestMessage = CreateAuthorizedRequestWithoutScope(httpRequestMessage);
+
+            // Act
+            HttpResponseMessage response = await client.SendAsync(httpRequestMessage, TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+
+        private async Task<HttpResponseMessage> SendNotificationSettingsRequestAsync(string orgNumber, string nin)
+        {
+            HttpClient client = _factory.CreateClient();
+            HttpRequestMessage httpRequestMessage = new(HttpMethod.Get, $"/profile/api/v1/dashboard/users/organizations/{orgNumber}/notificationsettings");
+            httpRequestMessage.Headers.Add("NationalIdentityNumber", nin);
+            httpRequestMessage = CreateAuthorizedRequestWithScope(httpRequestMessage);
+
+            return await client.SendAsync(httpRequestMessage, TestContext.Current.CancellationToken);
+        }
+
+        private async Task<DashboardUserOrganizationNotificationSettingsResponse> ReadNotificationSettingsAsync(HttpResponseMessage response)
+        {
+            string content = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            var result = JsonSerializer.Deserialize<DashboardUserOrganizationNotificationSettingsResponse>(content, _serializerOptions);
+            Assert.NotNull(result);
+            return result;
+        }
+
+        private void SetupRegisterUserBySsnAndOrganizationLookups(Party userParty, Dictionary<Guid, string> organizationNumbersByPartyUuid)
+        {
+            RegisterHttpMessageHandlerHelpers.SetupRegisterUserPartyAndOrganizationLookups(_factory, userParty, organizationNumbersByPartyUuid);
+        }
+
         private void SetupPartyQueryLookup(Dictionary<Guid, string> organizationNumbersByPartyUuid, HttpStatusCode statusCode = HttpStatusCode.OK)
         {
             RegisterHttpMessageHandlerHelpers.SetupRegisterPartyQuery(_factory, organizationNumbersByPartyUuid, statusCode);
@@ -1173,6 +1375,14 @@ namespace Altinn.Profile.Tests.IntegrationTests.API.Controllers
                 LastName = lastName,
                 ModifiedAt = DateTimeOffset.UtcNow,
                 IsDeleted = false,
+            };
+        }
+
+        private static Person CreateRegisterPersonWithUser(int userId, string ssn, string name)
+        {
+            return CreateRegisterPerson(userId, ssn, name) with
+            {
+                User = new PartyUser((uint)userId, "user" + userId, ImmutableValueArray<uint>.Empty.Add((uint)userId)),
             };
         }
 

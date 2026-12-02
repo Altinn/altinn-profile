@@ -123,6 +123,21 @@ internal static class RegisterHttpMessageHandlerHelpers
             .Apply(factory);
     }
 
+    internal static void SetupRegisterUserPartyAndOrganizationLookups(
+        ProfileWebApplicationFactory<Program> factory,
+        Party userParty,
+        IReadOnlyDictionary<Guid, string> organizationNumbersByPartyUuid)
+    {
+        new RegisterHandlerBuilder()
+            .On(
+                request => IsPartyQueryRequest(request) && request.RequestUri.Query.Contains("user", StringComparison.OrdinalIgnoreCase),
+                (request, token) => HandlePartyQueryForSingleUserAsync(request, userParty, HttpStatusCode.OK, token))
+            .On(
+                request => IsPartyQueryRequest(request) && request.RequestUri.Query.Contains("org-id", StringComparison.OrdinalIgnoreCase),
+                (request, token) => CreateOrgPartyQueryResponseAsync(request, organizationNumbersByPartyUuid, HttpStatusCode.OK, token))
+            .Apply(factory);
+    }
+
     internal static void SetupRegisterPartyQuery(
         ProfileWebApplicationFactory<Program> factory,
         IReadOnlyDictionary<Guid, string> organizationNumbersByPartyUuid,
