@@ -42,6 +42,7 @@ Norwegian: Din kontaktinformajson for virksomheten
 | GUI | `users/current/notificationsettings/parties` | ProfessionalNotificationsService |
 | Notifications | `units/contactpoint/lookup` | UnitContactPointsService |
 | Dashboard | `dashboard/organizations/{organizationNumber}/contactinformation` | ProfessionalNotificationsService |
+| Dashboard | `dashboard/users/organizations/{organizationNumber}/notificationsettings` | ProfessionalNotificationsService |
 | Correspondence | `correspondence/units/contactpoint/lookup` | UnitContactPointsService |
 
 ```mermaid
