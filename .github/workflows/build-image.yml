@@ -3,15 +3,16 @@ run-name: Build image for ${{ github.ref_name }}
 
 # Builds the app image and pushes it to GHCR. What runs where is decided in
 # Altinn/altinn-profile-manifests, which pins an image tag per environment. This workflow only
-# builds, and tells that repo when AT22 or AT23 should move to a new build.
+# builds, and tells that repo when the AT environments should move to a new build.
 #
-#   merge to main        ->  main-<sha7>               pushed, then AT22 and AT23 are bumped
+#   merge to main        ->  main-<sha7>               pushed, then the AT environments are bumped
 #   release tag vX.Y.Z   ->  X.Y.Z                     pushed (the image of that commit if it was built on main)
-#   manual run           ->  <branch>-<sha7> or X.Y.Z, and the environments you choose are bumped
+#   manual run           ->  <branch>-<sha7> or X.Y.Z, and the AT environments are bumped if 'deploy_to_at' is set
 #
 # Only main and release tags build by themselves. Any other branch, a hotfix branch included, is
-# built with a manual run, which gives hotfix/<name> the tag hotfix-<name>-<sha7>. Leave
-# 'environments' empty to only build.
+# built with a manual run, which gives hotfix/<name> the tag hotfix-<name>-<sha7>. The AT
+# environments move together or not at all. To put a build on one environment only, build without
+# 'deploy_to_at' and run Deploy in the manifests repo with the image tag.
 #
 # YT01, TT02 and PROD are never bumped from here. They are deployed from the manifests repo, with
 # the Deploy workflow, which takes the image tag (TT02 and PROD also have the approval gates).
@@ -26,10 +27,10 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
     inputs:
-      environments:
-        description: Optional. Environments to bump to this build, comma separated, from at22 and at23.
-        type: string
-        required: false
+      deploy_to_at:
+        description: Also deploy this build to all AT environments.
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -46,7 +47,7 @@ jobs:
       build: ${{ steps.resolve.outputs.build }}
       image_tag: ${{ steps.resolve.outputs.image_tag }}
       retag_from: ${{ steps.resolve.outputs.retag_from }}
-      environments: ${{ steps.resolve.outputs.environments }}
+      bump: ${{ steps.resolve.outputs.bump }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,14 +64,15 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
-          DISPATCH_ENVIRONMENTS: ${{ inputs.environments }}
+          DEPLOY_TO_AT: ${{ inputs.deploy_to_at }}
+          RUN_BY: ${{ github.actor }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
 
           sha7="$(git rev-parse --short=7 HEAD)"
           build=true
-          environments=""
+          bump=false
           retag_from=""
 
           if [ "${REF_TYPE}" = tag ]; then
@@ -87,7 +89,7 @@ jobs:
           fi
 
           if [ "${EVENT_NAME}" = push ] && [ "${REF_TYPE}" = branch ] && [ "${REF_NAME}" = main ]; then
-            environments="at22,at23"
+            bump=true
             # Only what ends up in the image rebuilds it (same paths as release-cut.yml).
             if [[ -n "${BEFORE_SHA}" && ! "${BEFORE_SHA}" =~ ^0+$ ]] \
               && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null \
@@ -97,27 +99,29 @@ jobs:
             fi
           fi
 
-          if [ "${EVENT_NAME}" = workflow_dispatch ] && [ -n "${DISPATCH_ENVIRONMENTS}" ]; then
-            [[ "${DISPATCH_ENVIRONMENTS}" =~ ^[a-z0-9]+(,[a-z0-9]+)*$ ]] \
-              || fail "'environments' must be a comma separated list, for example at22,at23."
-            IFS=',' read -r -a envs <<<"${DISPATCH_ENVIRONMENTS}"
-            for env in "${envs[@]}"; do
-              case "${env}" in
-                at22|at23) ;;
-                yt01|tt02|prod) fail "${env} is not bumped from here. Run Deploy in altinn-profile-manifests with image_tag." ;;
-                *) fail "Unknown environment '${env}'." ;;
-              esac
-            done
-            environments="$(IFS=,; printf '%s' "${envs[*]}")"
+          if [ "${EVENT_NAME}" = workflow_dispatch ] && [ "${DEPLOY_TO_AT}" = true ]; then
+            bump=true
           fi
 
-          echo "Image tag ${image_tag}, build ${build}${environments:+, bump ${environments}}"
+          echo "Image tag ${image_tag}, build ${build}, bump ${bump}"
           {
             echo "build=${build}"
             echo "image_tag=${image_tag}"
             echo "retag_from=${retag_from}"
-            echo "environments=${environments}"
+            echo "bump=${bump}"
           } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Build image for ${REF_NAME}"
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| Started by | ${RUN_BY} (${EVENT_NAME}) |"
+            echo "| Ref | ${REF_NAME} (${REF_TYPE}) |"
+            [ "${EVENT_NAME}" != workflow_dispatch ] || echo "| Input deploy_to_at | ${DEPLOY_TO_AT} |"
+            echo "| Image tag | \`${image_tag}\` |"
+            if [ "${build}" = true ]; then echo "| Build | yes |"; else echo "| Build | no, nothing that ends up in the image changed |"; fi
+            if [ "${bump}" = true ]; then echo "| Deploy to AT | yes |"; else echo "| Deploy to AT | no |"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Only a warning, never a failure.
       - name: Warn if the hotfix branch was not cut from a release
@@ -194,6 +198,7 @@ jobs:
           # deployed somewhere.
           if image_exists "${IMAGE_TAG}"; then
             echo "::notice::${image} already exists, not building it again"
+            echo "Result: \`${image}\` already existed, so nothing was built." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
@@ -202,16 +207,18 @@ jobs:
           if [ -n "${RETAG_FROM}" ] && image_exists "${RETAG_FROM}"; then
             docker buildx imagetools create --tag "${image}" "ghcr.io/${IMAGE_NAME}:${RETAG_FROM}"
             echo "Tagged ${image} from ${RETAG_FROM}, nothing was rebuilt."
+            echo "Result: \`${image}\` tagged from \`${RETAG_FROM}\`, nothing was rebuilt." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
           docker build --tag "${image}" --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" .
           docker push "${image}"
+          echo "Result: built and pushed \`${image}\`." >> "$GITHUB_STEP_SUMMARY"
 
   bump:
     name: Update the image tag in the manifests repo
     needs: [prepare, build]
-    if: needs.prepare.outputs.environments != '' && needs.build.result == 'success'
+    if: needs.prepare.outputs.bump == 'true' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -220,7 +227,6 @@ jobs:
       - name: Dispatch the new image tag
         env:
           GH_TOKEN: ${{ secrets.MANIFESTS_REPO_TOKEN }}
-          ENVIRONMENTS: ${{ needs.prepare.outputs.environments }}
           IMAGE_TAG: ${{ needs.prepare.outputs.image_tag }}
         run: |
           set -euo pipefail
@@ -228,7 +234,9 @@ jobs:
 
           gh api repos/Altinn/altinn-profile-manifests/dispatches \
             -f event_type=update_image_tag \
-            -f "client_payload[environments]=${ENVIRONMENTS}" \
             -f "client_payload[image_tag]=${IMAGE_TAG}"
 
-          echo "Asked the manifests repo to bump ${ENVIRONMENTS} to ${IMAGE_TAG}." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Asked the manifests repo to move the AT environments to \`${IMAGE_TAG}\`."
+            echo "Follow it in the [Bump image tag runs](https://github.com/Altinn/altinn-profile-manifests/actions/workflows/ci-cd-bump-image-tag.yml)."
+          } >> "$GITHUB_STEP_SUMMARY"
