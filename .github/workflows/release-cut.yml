@@ -6,7 +6,7 @@ run-name: Cut release (${{ inputs.bump || 'minor' }} bump)
 # or deployed from here. Publishing the draft creates the tag vX.Y.Z,
 # which starts build-image.yml: it gives the image already built from that commit the tag X.Y.Z.
 # The release is then deployed to TT02 and PROD by running Deploy in
-# Altinn/altinn-profile-manifests with image_tag X.Y.Z.
+# Altinn/altinn-profile-manifests with the kind "release" and the value X.Y.Z.
 #
 # No release is cut when nothing that ends up in the image changed since the last release (same
 # paths as build-image.yml: src and Dockerfile; markdown ignored), or while an earlier draft is
@@ -70,6 +70,14 @@ jobs:
             sha="$(git rev-parse HEAD)"
           fi
 
+          {
+            echo "| Input | Value |"
+            echo "| --- | --- |"
+            echo "| bump | ${BUMP} |"
+            echo "| sha | ${INPUT_SHA:-not set, the tip of main} (\`${sha:0:7}\`) |"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
           drafts="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq '.[] | select(.draft) | .id' | wc -l)"
           if [ "${drafts}" -gt 0 ]; then
             echo "::notice::A draft release is already waiting for review, not cutting another."
@@ -110,6 +118,15 @@ jobs:
             echo "### Drafted ${next}"
             echo "From \`${sha:0:7}\` on main${last:+, changes since \`${last}\`}."
             echo
-            echo "Review the draft and publish it to create the tag. Then run Deploy in altinn-profile-manifests with image_tag ${next#v}:"
+            echo "Review the draft and publish it to create the tag:"
             gh release view "${next}" --json url --jq '.url'
+            echo
+            echo "Then run Deploy in altinn-profile-manifests with the kind \"release\" and the value ${next#v}, to TT02:"
+            echo
+            echo '```sh'
+            echo "gh workflow run dispatch-deploy.yml -R Altinn/altinn-profile-manifests --ref main \\"
+            echo "  -f environment=tt02 -f kind=release -f value=${next#v}"
+            echo '```'
+            echo
+            echo "PROD can take the same release later, once TT02 is pinned to it."
           } >> "$GITHUB_STEP_SUMMARY"
