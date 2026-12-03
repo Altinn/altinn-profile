@@ -118,6 +118,15 @@ jobs:
             echo "### Drafted ${next}"
             echo "From \`${sha:0:7}\` on main${last:+, changes since \`${last}\`}."
             echo
-            echo "Review the draft and publish it to create the tag. Then run Deploy in altinn-profile-manifests with the kind \"release\" and the value ${next#v}:"
+            echo "Review the draft and publish it to create the tag:"
             gh release view "${next}" --json url --jq '.url'
+            echo
+            echo "Then run Deploy in altinn-profile-manifests with the kind \"release\" and the value ${next#v}, to TT02:"
+            echo
+            echo '```sh'
+            echo "gh workflow run dispatch-deploy.yml -R Altinn/altinn-profile-manifests --ref main \\"
+            echo "  -f environment=tt02 -f kind=release -f value=${next#v}"
+            echo '```'
+            echo
+            echo "PROD can take the same release later, once TT02 is pinned to it."
           } >> "$GITHUB_STEP_SUMMARY"

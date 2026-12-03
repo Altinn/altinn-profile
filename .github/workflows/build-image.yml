@@ -215,6 +215,32 @@ jobs:
           docker push "${image}"
           echo "Result: built and pushed \`${image}\`." >> "$GITHUB_STEP_SUMMARY"
 
+      # When the AT environments are not bumped, the image is deployed from the manifests repo.
+      - name: Next step
+        if: needs.prepare.outputs.bump != 'true'
+        env:
+          IMAGE_TAG: ${{ needs.prepare.outputs.image_tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "${REF_TYPE}" = tag ]; then
+            environment=tt02; kind=release; value="${IMAGE_TAG}"
+          elif [[ "${REF_NAME}" == hotfix/* ]]; then
+            environment=tt02; kind=hotfix; value="${REF_NAME}"
+          else
+            environment=at22; kind=app-build; value="${REF_NAME}"
+          fi
+          {
+            echo
+            echo "### Deploy it"
+            echo "Run [Deploy](https://github.com/Altinn/altinn-profile-manifests/actions/workflows/dispatch-deploy.yml) in the manifests repo, from main, with the kind \`${kind}\` and the value \`${value}\`. Change the environment as needed:"
+            echo
+            echo '```sh'
+            echo "gh workflow run dispatch-deploy.yml -R Altinn/altinn-profile-manifests --ref main \\"
+            echo "  -f environment=${environment} -f kind=${kind} -f value=${value}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   bump:
     name: Update the image tag in the manifests repo
     needs: [prepare, build]
