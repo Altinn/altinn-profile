@@ -12,10 +12,10 @@ run-name: Build image for ${{ github.ref_name }}
 # Only main and release tags build by themselves. Any other branch, a hotfix branch included, is
 # built with a manual run, which gives hotfix/<name> the tag hotfix-<name>-<sha7>. The AT
 # environments move together or not at all. To put a build on one environment only, build without
-# 'deploy_to_at' and run Deploy in the manifests repo with the image tag.
+# 'deploy_to_at' and run Deploy in the manifests repo, with the kind app-build and the branch.
 #
 # YT01, TT02 and PROD are never bumped from here. They are deployed from the manifests repo, with
-# the Deploy workflow, which takes the image tag (TT02 and PROD also have the approval gates).
+# the Deploy workflow (TT02 and PROD also have the approval gates).
 # YT01 is ad hoc for now: nothing moves it automatically.
 #
 # A manual run builds the branch or tag it is started on ("Use workflow from").
