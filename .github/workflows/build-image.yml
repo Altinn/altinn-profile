@@ -120,7 +120,13 @@ jobs:
             [ "${EVENT_NAME}" != workflow_dispatch ] || echo "| Input deploy_to_at | ${DEPLOY_TO_AT} |"
             echo "| Image tag | \`${image_tag}\` |"
             if [ "${build}" = true ]; then echo "| Build | yes |"; else echo "| Build | no, nothing that ends up in the image changed |"; fi
-            if [ "${bump}" = true ]; then echo "| Deploy to AT | yes |"; else echo "| Deploy to AT | no |"; fi
+            if [ "${bump}" != true ]; then
+              echo "| Deploy to AT | no |"
+            elif [ "${build}" != true ]; then
+              echo "| Deploy to AT | no, nothing was built |"
+            else
+              echo "| Deploy to AT | yes, once the image is built |"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Only a warning, never a failure.
