@@ -12,10 +12,10 @@ run-name: Build image for ${{ github.ref_name }}
 # Only main and release tags build by themselves. Any other branch, a hotfix branch included, is
 # built with a manual run, which gives hotfix/<name> the tag hotfix-<name>-<sha7>. The AT
 # environments move together or not at all. To put a build on one environment only, build without
-# 'deploy_to_at' and run Deploy in the manifests repo, with the kind app-build and the branch.
+# 'deploy_to_at' and run Deploy branch in the manifests repo with the branch.
 #
 # YT01, TT02 and PROD are never bumped from here. They are deployed from the manifests repo, with
-# the Deploy workflow (TT02 and PROD also have the approval gates).
+# the Deploy workflows (TT02 and PROD also have the approval gates).
 # YT01 is ad hoc for now: nothing moves it automatically.
 #
 # A manual run builds the branch or tag it is started on ("Use workflow from").
@@ -120,7 +120,13 @@ jobs:
             [ "${EVENT_NAME}" != workflow_dispatch ] || echo "| Input deploy_to_at | ${DEPLOY_TO_AT} |"
             echo "| Image tag | \`${image_tag}\` |"
             if [ "${build}" = true ]; then echo "| Build | yes |"; else echo "| Build | no, nothing that ends up in the image changed |"; fi
-            if [ "${bump}" = true ]; then echo "| Deploy to AT | yes |"; else echo "| Deploy to AT | no |"; fi
+            if [ "${bump}" != true ]; then
+              echo "| Deploy to AT | no |"
+            elif [ "${build}" != true ]; then
+              echo "| Deploy to AT | no, nothing was built |"
+            else
+              echo "| Deploy to AT | yes, once the image is built |"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Only a warning, never a failure.
@@ -224,20 +230,19 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           if [ "${REF_TYPE}" = tag ]; then
-            environment=tt02; kind=release; value="${IMAGE_TAG}"
-          elif [[ "${REF_NAME}" == hotfix/* ]]; then
-            environment=tt02; kind=hotfix; value="${REF_NAME}"
+            title="Deploy release"; workflow=dispatch-deploy-release.yml; input=version; value="${IMAGE_TAG}"; environment=tt02
           else
-            environment=at22; kind=app-build; value="${REF_NAME}"
+            title="Deploy branch"; workflow=dispatch-deploy-branch.yml; input=branch; value="${REF_NAME}"
+            if [[ "${REF_NAME}" == hotfix/* ]]; then environment=tt02; else environment=at22; fi
           fi
           {
             echo
             echo "### Deploy it"
-            echo "Run [Deploy](https://github.com/Altinn/altinn-profile-manifests/actions/workflows/dispatch-deploy.yml) in the manifests repo, from main, with the kind \`${kind}\` and the value \`${value}\`. Change the environment as needed:"
+            echo "Run [${title}](https://github.com/Altinn/altinn-profile-manifests/actions/workflows/${workflow}) in the manifests repo, from main, with the ${input} \`${value}\`. Change the environment as needed:"
             echo
             echo '```sh'
-            echo "gh workflow run dispatch-deploy.yml -R Altinn/altinn-profile-manifests --ref main \\"
-            echo "  -f environment=${environment} -f kind=${kind} -f value=${value}"
+            echo "gh workflow run ${workflow} -R Altinn/altinn-profile-manifests --ref main \\"
+            echo "  -f environment=${environment} -f ${input}=${value}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
