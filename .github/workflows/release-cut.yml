@@ -51,7 +51,8 @@ jobs:
 
       - name: Create draft release
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Releasing older commits needs RELEASE_TOKEN (Workflows write).
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
           BUMP: ${{ inputs.bump || 'minor' }}
           INPUT_SHA: ${{ inputs.sha }}
         run: |
@@ -112,15 +113,7 @@ jobs:
           if [ -n "${last}" ]; then
             args+=(--notes-start-tag "${last}")
           fi
-          # TEMPORARY diagnosis of the HTTP 403: on failure, repeat the call with gh api to print
-          # the response body and headers (they name the permission the token lacks).
-          if ! out="$(gh release create "${next}" "${args[@]}" 2>&1)"; then
-            echo "::error::Creating the draft release failed: ${out}"
-            gh api -i -X POST "repos/${GITHUB_REPOSITORY}/releases" \
-              -f tag_name="${next}" -f target_commitish="${sha}" -f name="${next}" -F draft=true 2>&1 || true
-            exit 1
-          fi
-          echo "${out}"
+          gh release create "${next}" "${args[@]}"
 
           {
             echo "### Drafted ${next}"
