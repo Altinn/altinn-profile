@@ -45,4 +45,55 @@ public static class FileDataLoader
         return resultBuilder;
     }
 
+    public static async Task<List<ExtendedMapping>> LoadExtendedMappingResults(string env)
+    {
+        string path = $"./results/{env}/profile-extended-mapping-candidates.txt";
+        string[] lines = await File.ReadAllLinesAsync(path);
+
+        List<ExtendedMapping> resultBuilder = [];
+
+
+        foreach (var line in lines)
+        {
+            if (string.IsNullOrEmpty(line.Trim()))
+            {
+                continue;
+            }
+
+            string[] majorParts = line.Split(":");
+            string a2ServiceCode = majorParts[0].Trim();
+            string[] targetParts = majorParts[1].Split(",");
+            List<string> targetResourceIds = [];
+
+            foreach (var targetResourceId in targetParts)
+            {
+                targetResourceIds.Add(targetResourceId);
+            }
+
+
+            resultBuilder.Add(new ExtendedMapping { A2ServiceCode = a2ServiceCode, TargetResourceIds = targetResourceIds });
+        }
+
+        return resultBuilder;
+    }
+
+    public static async Task<List<string>> LoadUnmappableCodes(string env)
+    {
+        string path = $"./results/{env}/profile-resource-IDs-not-in-RR-not-mappable.txt";
+        string[] lines = await File.ReadAllLinesAsync(path);
+
+        List<string> codes = [];
+
+        foreach (var line in lines)
+        {
+            if (string.IsNullOrEmpty(line.Trim()))
+            {
+                continue;
+            }
+
+            codes.Add(line);
+        }
+
+        return codes;
+    }
 }

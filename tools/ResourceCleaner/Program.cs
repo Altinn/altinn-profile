@@ -7,12 +7,12 @@ using ResourceCleaner.Clients;
 using ResourceCleaner.Models;
 using System.Text;
 
-// #if DEBUG
-// args = ["-u"];
-// #endif
-
 bool loadMode = args.Contains("-l") || args.Contains("--load");
 bool updateMode = args.Contains("-u") || args.Contains("--update");
+bool updateExtendedMode = args.Contains("-uu") || args.Contains("--update-unsafe");
+bool deleteMode = args.Contains("-d") || args.Contains("--delete");
+bool dryRunMode = !args.Contains("--commit");
+
 
 var builder = new ConfigurationBuilder()
     .AddJsonFile($"appsettings.json", true, true)
@@ -20,7 +20,7 @@ var builder = new ConfigurationBuilder()
 var config = builder.Build();
 
 
-var env = "tt02";
+var env = "prod";
 ProfileDbSettings postgreSqlSettings = new();
 var dbSettingsSection = config.GetRequiredSection($"ProfileDbSettings-{env}");
 dbSettingsSection.Bind(postgreSqlSettings);
@@ -30,7 +30,6 @@ ProfileClient profileClient = new(postgreSqlSettings.ConnectionString, postgreSq
 
 if (updateMode)
 {
-    bool dryRunMode = !args.Contains("--commit");
     string commitModeWarning = $"*** COMMIT MODE: changes will be written to {env} ***";
     Console.WriteLine($"Selected env is '{env}' with update mode");
     Console.WriteLine($"({(dryRunMode ? "Dry run" : commitModeWarning)})");
@@ -44,22 +43,99 @@ if (updateMode)
     }
 
     List<Mapping> mappings = await FileDataLoader.LoadSafeMappingResults(env);
-    List<string> oldCodes = [];
+    List<string> distinctOldCodes = [];
     List<string> newCodes = [];
     mappings.ForEach(m =>
     {
-        oldCodes.Add(m.A2ServiceCode);
+        distinctOldCodes.Add(m.A2ServiceCode);
         newCodes.Add(m.TargetResourceId);
     });
 
-    await WriteAffectedRowsToFile(oldCodes);
+    // Control point
+    List<ServiceResource> RR_resources_displayed_to_users = await FileDataLoader.LoadResourcesOfType($"af-included-{env}");
+    HashSet<string> displayedIds = [.. RR_resources_displayed_to_users.Select(r => r.Identifier)];
+    List<string> unknownTargets = [.. mappings.Select(m => m.TargetResourceId).Where(targetResourceId => !displayedIds.Contains(targetResourceId)).Distinct()];
+
+    if (unknownTargets.Count > 0)
+    {
+        throw new Exception($"One or more target resources do not map to an RR identifier that will be displayed by AF: {string.Join(",", unknownTargets.Select(t => $"'{t}'"))}");
+    }
+
+    List<UserPartyContactInfoResource> affectedRows = await profileClient.GetAffectedRows(distinctOldCodes);
+    var mode = $"backup-update-safe-{(dryRunMode ? "dry" : "commit")}";
+    await WriteAffectedRowsToFile(mode, affectedRows);
 
 
-    var mappingResult = await profileClient.ApplyMappingsAsync(oldCodes, newCodes, dryRunMode);
+    var mappingResult = await profileClient.ApplyMappingsAsync(distinctOldCodes, newCodes, dryRunMode);
+    await WriteAffectedRowsToFile($"backup-delete-safe-{(dryRunMode ? "dry" : "commit")}", mappingResult.SelectedRowsToBeDeleted);
     string deleteLeaderStr = dryRunMode ? "Will delete" : "Deleted";
     string updateLeaderStr = dryRunMode ? "Will update" : "Updated";
     Console.WriteLine($"{deleteLeaderStr}: {mappingResult.DuplicatesDeleted} rows");
     Console.WriteLine($"{updateLeaderStr}: {mappingResult.RowsUpdated} rows");
+}
+
+else if (updateExtendedMode)
+{
+    string commitModeWarning = $"*** COMMIT MODE: changes will be written to {env} ***";
+    Console.WriteLine($"Selected env is '{env}' with extended update mode");
+    Console.WriteLine($"({(dryRunMode ? "Dry run" : commitModeWarning)})");
+    Console.WriteLine($"Confirm continuation by feeding {env} into the console.");
+    string? input = Console.ReadLine()?.Trim();
+
+    if (!string.Equals(input, env, StringComparison.OrdinalIgnoreCase))
+    {
+        Console.WriteLine("Did not confirm. Exiting..");
+        return;
+    }
+
+    List<ExtendedMapping> mappings = await FileDataLoader.LoadExtendedMappingResults(env);
+    List<string> distinctOldCodes = [.. mappings.Select(m => m.A2ServiceCode)];
+
+    // Control point
+    List<ServiceResource> RR_resources_displayed_to_users = await FileDataLoader.LoadResourcesOfType($"af-included-{env}");
+    HashSet<string> displayedIds = [.. RR_resources_displayed_to_users.Select(r => r.Identifier)];
+    List<string> unknownTargets = [.. mappings.SelectMany(m => m.TargetResourceIds).Where(targetResourceId => !displayedIds.Contains(targetResourceId)).Distinct()];
+
+    if (unknownTargets.Count > 0)
+    {
+        throw new Exception($"One or more target resources do not map to an RR identifier that will be displayed by AF: {string.Join(",", unknownTargets.Select(t => $"'{t}'"))}");
+    }
+
+    List<UserPartyContactInfoResource> affectedRows = await profileClient.GetAffectedRows(distinctOldCodes);
+    var mode = $"extended-{(dryRunMode ? "dry" : "commit")}";
+    await WriteAffectedRowsToFile("backup-deleted-" + mode, affectedRows);
+
+    var pairs = mappings.SelectMany(m => m.TargetResourceIds, (m, targetId) => new { OldCode = m.A2ServiceCode, NewCode = targetId });
+    List<string> oldCodes = [.. pairs.Select(p => p.OldCode)];
+    List<string> newCodes = [.. pairs.Select(p => p.NewCode)];
+
+    var mappingResult = await profileClient.ApplyExtendedMappingsAsync(oldCodes, newCodes, dryRunMode);
+    string deleteLeaderStr = dryRunMode ? "Will delete" : "Deleted";
+    string updateLeaderStr = dryRunMode ? "Will insert" : "Inserted";
+    Console.WriteLine($"{deleteLeaderStr}: {mappingResult.OldRowsDeleted} rows");
+    Console.WriteLine($"{updateLeaderStr}: {mappingResult.RowsInserted.Count} rows");
+
+    await WriteAffectedRowsToFile("inserted-" + mode, mappingResult.RowsInserted);
+}
+
+else if (deleteMode)
+{
+    List<string> codesToDelete = await FileDataLoader.LoadUnmappableCodes(env);
+    HashSet<string> distinctProfileResourceIds = [.. await profileClient.GetDistinctUserPartyResourceIdsAsync()];
+
+    // Control point - halt if codesToDelete contains a code that doesn't match an existing user-selected resource
+    List<string> unknownCodes = [.. codesToDelete.Where(code => !distinctProfileResourceIds.Any(r => r == code)).Distinct()];
+    if (unknownCodes.Count > 0)
+    {
+        throw new Exception($"One or more codes to delete do not map to an existing profile resource: {string.Join(",", unknownCodes.Select(t => $"'{t}'"))}");
+    }
+
+    var deleteResult = await profileClient.ApplyDeleteOfUnmappableCodesAsync(codesToDelete, dryRunMode);
+
+    string deleteLeaderStr = dryRunMode ? "Will delete" : "Deleted";
+    Console.WriteLine($"{deleteLeaderStr}: {deleteResult.RowsDeleted} rows");
+
+    await WriteAffectedRowsToFile($"backup-deleted-{(dryRunMode ? "dry" : "commit")}", deleteResult.SelectedRowsToBeDeleted);
 }
 
 else if (loadMode)
@@ -159,7 +235,7 @@ else if (loadMode)
     resultStringBuilder.AppendLine($"{bold}{"Count of ProfileDB resource-IDs that have no match in RRs resourcelist: ",-90}{reset}{numOfProfileIdsNotMatchingRRIdentifier,10:D}");
     resultStringBuilder.AppendLine($"{bold}{".. of which, we have safe mappings for: ",-90}{reset}{safeMappingCandidates.Count,10:D}");
     resultStringBuilder.AppendLine($"{bold}{".. and *unsafe* mappings for: ",-90}{reset}{unsafeMappableResourceIds.Count(),10:D}");
-    resultStringBuilder.AppendLine($"{bold}{".. while the rest count (neither matching RR identifier or A2 service code ref) is: ",-90}{reset}{profileResourceIdsWithoutAnyMatchesInRR.Count,10:D}");
+    resultStringBuilder.AppendLine($"{bold}{".. while the rest count (no match in RR or not AF-displayed) is: ",-90}{reset}{profileResourceIdsWithoutAnyMatchesInRR.Count,10:D}");
 
     Console.Write(resultStringBuilder);
 
@@ -167,17 +243,16 @@ else if (loadMode)
     await FileWriter.WriteAsyncWithLeadStr(env, "profile-resource-IDs-AF-included.txt", "ProfileDB resource-IDs that match AFs include-list", profileResourceIdsMatchingAFIncludeList);
     await FileWriter.WriteAsyncWithLeadStr(env, "profile-resource-IDs-AF-excluded.txt", "ProfileDB resource-IDs that match AFs exclude-list", profileResourceIdsMatchingAFExcludeList);
     await FileWriter.WriteAsync(env, "profile-safe-mapping-candidates.txt", safeMappingCandidates.Select(kvPair => $"{kvPair.Key} {kvPair.Value}"));
-    await FileWriter.WriteAsync(env, "profile-unsafe-mapping-candidates.txt", unsafeMappableResourceIds.Select(kvPair => $"{kvPair.Key} - {string.Join(", ", kvPair.Value.Select(sr => sr.Identifier))}"));
-    await FileWriter.WriteAsyncWithLeadStr(env, "profile-resource-IDs-not-in-RR-not-mappable.txt", "ProfileDB resource-IDs that have no match in RRs resourcelist, neither as identifier nor as a2-servicecode-ref:", profileResourceIdsWithoutAnyMatchesInRR);
+    await FileWriter.WriteAsync(env, "profile-extended-mapping-candidates.txt", unsafeMappableResourceIds.Select(kvPair => $"{kvPair.Key}:{string.Join(",", kvPair.Value.Select(sr => sr.Identifier))}"));
+    await FileWriter.WriteAsync(env, "profile-resource-IDs-not-in-RR-not-mappable.txt", profileResourceIdsWithoutAnyMatchesInRR);
 }
 else
 {
-    Console.Write("No mode set - rerun with either -l or -u flag");
+    Console.Write("No mode set - rerun with either -l, -u, or -uu flag");
 }
 
-async Task WriteAffectedRowsToFile(List<string> oldCodes)
+async Task WriteAffectedRowsToFile(string mode, List<UserPartyContactInfoResource> affectedRows)
 {
-    List<UserPartyContactInfoResource> affectedRows = await profileClient.GetAffectedRows(oldCodes);
     var currentDateTime = $"{DateTime.UtcNow:yyyy-MM-ddTHHmmssZ}";
-    await FileWriter.WriteAsync(env, $"update-backup-{currentDateTime}.txt", affectedRows.Select(r => $"{r.UserPartyContactInfoResourceId} {r.UserPartyContactInfoId} {r.ResourceId}"));
+    await FileWriter.WriteAsync(env, $"{mode}-{currentDateTime}.txt", affectedRows.Select(r => $"{r.UserPartyContactInfoResourceId} {r.UserPartyContactInfoId} {r.ResourceId}"));
 }

@@ -46,6 +46,30 @@
     <None Update="results/prod/profile-safe-mapping-candidates.txt">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
+    <None Update="results/tt02/profile-extended-mapping-candidates.txt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="results/prod/profile-extended-mapping-candidates.txt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="results/at22/profile-resource-IDs-not-in-RR-not-mappable">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="results/at23/profile-resource-IDs-not-in-RR-not-mappable">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="results/at24/profile-resource-IDs-not-in-RR-not-mappable">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="results/yt01/profile-resource-IDs-not-in-RR-not-mappable">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="results/tt02/profile-resource-IDs-not-in-RR-not-mappable">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+    <None Update="results/prod/profile-resource-IDs-not-in-RR-not-mappable">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
 </Project>
