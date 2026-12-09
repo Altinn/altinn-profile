@@ -369,3 +369,7 @@ nb-configuration.xml
 .idea
 src/Altinn.Apps/AppTemplates/AspNet/App/Properties/launchSettings.json
 *.iml
+
+
+# ResourceCleaner tool
+tools/ResourceCleaner/results
