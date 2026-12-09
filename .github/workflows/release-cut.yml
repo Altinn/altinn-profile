@@ -51,7 +51,8 @@ jobs:
 
       - name: Create draft release
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Releasing older commits needs RELEASE_TOKEN (Workflows write).
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
           BUMP: ${{ inputs.bump || 'minor' }}
           INPUT_SHA: ${{ inputs.sha }}
         run: |
