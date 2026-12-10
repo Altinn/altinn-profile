@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Backend WebAPI solution for user profile management in the Altinn platform. Built with .NET 10/C# following clean architecture principles with three main layers:
+Backend WebAPI solution for user profile management in the Altinn platform. Built with .NET 11/C# following clean architecture principles with three main layers:
 
 - **Altinn.Profile** - API layer (controllers, Program.cs)
 - **Altinn.Profile.Core** - Domain/application layer (interfaces, domain models, services)

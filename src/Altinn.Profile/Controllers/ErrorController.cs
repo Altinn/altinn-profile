@@ -21,5 +21,5 @@ public class ErrorController : ControllerBase
     /// </remarks>
     /// <returns>A new <see cref="ObjectResult"/> instance.</returns>
     [Route("error")]
-    public IActionResult Error() => Problem();
+    public IActionResult Error() => Problem(title: "An error occurred while processing your request.");
 }
