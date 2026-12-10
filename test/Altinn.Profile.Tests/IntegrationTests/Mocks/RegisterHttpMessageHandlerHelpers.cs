@@ -126,12 +126,13 @@ internal static class RegisterHttpMessageHandlerHelpers
     internal static void SetupRegisterUserPartyAndOrganizationLookups(
         ProfileWebApplicationFactory<Program> factory,
         Party userParty,
-        IReadOnlyDictionary<Guid, string> organizationNumbersByPartyUuid)
+        IReadOnlyDictionary<Guid, string> organizationNumbersByPartyUuid,
+        HttpStatusCode userStatusCode = HttpStatusCode.OK)
     {
         new RegisterHandlerBuilder()
             .On(
                 request => IsPartyQueryRequest(request) && request.RequestUri.Query.Contains("user", StringComparison.OrdinalIgnoreCase),
-                (request, token) => HandlePartyQueryForSingleUserAsync(request, userParty, HttpStatusCode.OK, token))
+                (request, token) => HandlePartyQueryForSingleUserAsync(request, userParty, userStatusCode, token))
             .On(
                 request => IsPartyQueryRequest(request) && request.RequestUri.Query.Contains("org-id", StringComparison.OrdinalIgnoreCase),
                 (request, token) => CreateOrgPartyQueryResponseAsync(request, organizationNumbersByPartyUuid, HttpStatusCode.OK, token))

@@ -204,16 +204,13 @@ namespace Altinn.Profile.Core.ProfessionalNotificationAddresses
         /// <inheritdoc/>
         public async Task<UserOrganizationNotificationSettings?> GetNotificationSettingsByNationalIdentityNumberAndOrganizationNumberAsync(string nationalIdentityNumber, string organizationNumber, CancellationToken cancellationToken)
         {
-            var userProfileResult = await _userProfileService.GetUser(nationalIdentityNumber, cancellationToken);
-            if (userProfileResult.IsError)
-            {
-                return null;
-            }
-
-            int userId = userProfileResult.Match(profile => profile.UserId, _ => 0);
+            // Only the user id is needed, so Register is queried directly instead of building a full user profile.
+            // A failing Register call throws, so that a dependency failure is never reported as "not found".
+            var userParty = await _registerClient.GetUserPartyBySsn(nationalIdentityNumber, cancellationToken);
+            int userId = UserProfileMapper.MapFromParty(userParty)?.UserId ?? 0;
             if (userId == 0)
             {
-                // The person exists in Register, but has no Altinn user and can therefore not have any settings.
+                // Either the person is unknown, or exists in Register without an Altinn user and can therefore not have any settings.
                 return null;
             }
 
@@ -231,9 +228,14 @@ namespace Altinn.Profile.Core.ProfessionalNotificationAddresses
 
             var contactInfo = await _professionalNotificationsRepository.GetNotificationAddressAsync(userId, parties[0].PartyUuid, cancellationToken);
 
+            // A row can remain after the user has cleared both addresses, so check the addresses rather than the row.
+            // The resource selection is independent of that and is reported as stored.
+            bool hasContactInformation = contactInfo is not null
+                && (!string.IsNullOrEmpty(contactInfo.EmailAddress) || !string.IsNullOrEmpty(contactInfo.PhoneNumber));
+
             return new UserOrganizationNotificationSettings(
                 organizationNumber,
-                contactInfo is not null,
+                hasContactInformation,
                 contactInfo?.GetResourceIncludeList() ?? []);
         }
 

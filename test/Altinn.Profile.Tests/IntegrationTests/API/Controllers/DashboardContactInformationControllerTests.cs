@@ -1228,6 +1228,57 @@ namespace Altinn.Profile.Tests.IntegrationTests.API.Controllers
         }
 
         [Fact]
+        public async Task GetNotificationSettings_WhenRowHasNoAddresses_ReturnsNoContactInformationButKeepsResources()
+        {
+            // Arrange
+            string orgNumber = "123456789";
+            string nin = "09861797993";
+            Guid partyUuid = Guid.NewGuid();
+
+            SetupRegisterUserBySsnAndOrganizationLookups(CreateRegisterPersonWithUser(1001, nin, "John Doe"), new Dictionary<Guid, string> { [partyUuid] = orgNumber });
+
+            _factory.ProfessionalNotificationsRepositoryMock
+                .Setup(r => r.GetNotificationAddressAsync(1001, partyUuid, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new UserPartyContactInfo
+                {
+                    UserId = 1001,
+                    PartyUuid = partyUuid,
+                    EmailAddress = null,
+                    PhoneNumber = null,
+                    LastChanged = _testTime,
+                    UserPartyContactInfoResources = [new() { ResourceId = "app_example" }]
+                });
+
+            // Act
+            HttpResponseMessage response = await SendNotificationSettingsRequestAsync(orgNumber, nin);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var result = await ReadNotificationSettingsAsync(response);
+            Assert.False(result.HasContactInformation);
+            Assert.True(result.OnlyForSelectedServices);
+            Assert.Equal(["urn:altinn:resource:app_example"], result.ResourceIncludeList);
+        }
+
+        [Fact]
+        public async Task GetNotificationSettings_WhenRegisterUserLookupFails_ReturnsInternalServerError()
+        {
+            // Arrange
+            string orgNumber = "123456789";
+            string nin = "09861797993";
+            SetupRegisterUserBySsnAndOrganizationLookups(
+                CreateRegisterPersonWithUser(1001, nin, "John Doe"),
+                new Dictionary<Guid, string> { [Guid.NewGuid()] = orgNumber },
+                userStatusCode: HttpStatusCode.ServiceUnavailable);
+
+            // Act
+            HttpResponseMessage response = await SendNotificationSettingsRequestAsync(orgNumber, nin);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        }
+
+        [Fact]
         public async Task GetNotificationSettings_WhenUserNotFound_ReturnsNotFound()
         {
             // Arrange
@@ -1334,9 +1385,12 @@ namespace Altinn.Profile.Tests.IntegrationTests.API.Controllers
             return result;
         }
 
-        private void SetupRegisterUserBySsnAndOrganizationLookups(Party userParty, Dictionary<Guid, string> organizationNumbersByPartyUuid)
+        private void SetupRegisterUserBySsnAndOrganizationLookups(
+            Party userParty,
+            Dictionary<Guid, string> organizationNumbersByPartyUuid,
+            HttpStatusCode userStatusCode = HttpStatusCode.OK)
         {
-            RegisterHttpMessageHandlerHelpers.SetupRegisterUserPartyAndOrganizationLookups(_factory, userParty, organizationNumbersByPartyUuid);
+            RegisterHttpMessageHandlerHelpers.SetupRegisterUserPartyAndOrganizationLookups(_factory, userParty, organizationNumbersByPartyUuid, userStatusCode);
         }
 
         private void SetupPartyQueryLookup(Dictionary<Guid, string> organizationNumbersByPartyUuid, HttpStatusCode statusCode = HttpStatusCode.OK)
