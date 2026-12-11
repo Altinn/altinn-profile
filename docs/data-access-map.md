@@ -42,6 +42,7 @@ Norwegian: Din kontaktinformajson for virksomheten
 | GUI | `users/current/notificationsettings/parties` | ProfessionalNotificationsService |
 | Notifications | `units/contactpoint/lookup` | UnitContactPointsService |
 | Dashboard | `dashboard/organizations/{organizationNumber}/contactinformation` | ProfessionalNotificationsService |
+| Dashboard | `dashboard/users/organizations/{organizationNumber}/notificationsettings` | ProfessionalNotificationsService |
 | Correspondence | `correspondence/units/contactpoint/lookup` | UnitContactPointsService |
 
 ```mermaid
@@ -50,6 +51,7 @@ graph LR
     Notif["Notifications:<br/>units/contactpoint/lookup"] --> S4[UnitContactPointsService]
     Corr["Correspondence:<br/>correspondence/units/contactpoint/lookup"] --> S4[UnitContactPointsService]
     Dash["Dashboard:<br/>dashboard/organizations/{organizationNumber}/contactinformation"] --> S2
+    DashUser["Dashboard:<br/>dashboard/users/organizations/{organizationNumber}/notificationsettings"] --> S2
     S2 --> T2[(professional_notification_settings)]
     S4 --> T2
 ```
@@ -96,6 +98,7 @@ graph LR
 | Professional Notification Settings | Notifications | `units/contactpoint/lookup` | UnitContactPointsService | professional_notification_settings | — |
 | Professional Notification Settings | Correspondence | `correspondence/units/contactpoint/lookup` | UnitContactPointsService | professional_notification_settings | — |
 | Professional Notification Settings | Dashboard | `.../contactinformation` | ProfessionalNotificationsService | professional_notification_settings | — |
+| Professional Notification Settings | Dashboard | `dashboard/users/organizations/{organizationNumber}/notificationsettings` | ProfessionalNotificationsService | professional_notification_settings | — |
 | Private Notification Settings | GUI | `users/current` | UserProfileService | contact_and_reservation, user_preferences.self_identified_users | KRR (contact_and_reservation only) |
 | Private Notification Settings | Notifications | `users/contactpoint/lookup` | UserContactPointService | contact_and_reservation| KRR (contact_and_reservation only) |
 | Private Notification Settings | Notifications | `users/contactpoint/lookupsi` | UserContactPointService |  user_preferences.self_identified_users | — |
