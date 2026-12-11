@@ -136,16 +136,21 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -uo pipefail
+          # An annotation sits at the bottom of the run page, so the summary gets the warning too.
+          warn() {
+            echo "::warning::$1"
+            printf '> [!WARNING]\n> %s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+          }
           base="$(git merge-base HEAD refs/remotes/origin/main 2>/dev/null || true)"
           if [ -z "${base}" ]; then
-            echo "::warning::${REF_NAME} shares no history with main."
+            warn "${REF_NAME} shares no history with main."
             exit 0
           fi
           if git tag --points-at "${base}" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "${REF_NAME} was cut from release $(git tag --points-at "${base}" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)."
           else
             nearest="$(git describe --tags --match 'v[0-9]*' "${base}" 2>/dev/null || echo 'no release found')"
-            echo "::warning::${REF_NAME} was not cut from a release tag: it branches off main at $(git rev-parse --short "${base}") (${nearest}). It includes everything merged to main up to there, not only the fix. Cut hotfixes from the release running in prod: git switch -c hotfix/<name> vX.Y.Z"
+            warn "${REF_NAME} was not cut from a release tag: it branches off main at $(git rev-parse --short "${base}") (${nearest}). It includes everything merged to main up to there, not only the fix. Cut hotfixes from the release running in prod: git switch -c hotfix/<name> vX.Y.Z"
           fi
 
   build:
@@ -263,11 +268,26 @@ jobs:
           set -euo pipefail
           [ -n "${GH_TOKEN}" ] || { echo "::error::The MANIFESTS_REPO_TOKEN secret is not set."; exit 1; }
 
+          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           gh api repos/Altinn/altinn-profile-manifests/dispatches \
             -f event_type=update_image_tag \
             -f "client_payload[image_tag]=${IMAGE_TAG}"
 
+          # The dispatch does not return the run. Find it by its name, which holds the image tag.
+          url=""
+          for _ in $(seq 1 10); do
+            sleep 3
+            url="$(gh run list -R Altinn/altinn-profile-manifests --workflow ci-cd-bump-image-tag.yml \
+              --event repository_dispatch --created ">=${started}" --json url,displayTitle \
+              --jq ".[] | select(.displayTitle == \"Bump the AT environments to ${IMAGE_TAG}\") | .url" | head -n1)"
+            [ -n "${url}" ] && break
+          done
+
           {
             echo "Asked the manifests repo to move the AT environments to \`${IMAGE_TAG}\`."
-            echo "Follow it in the [Bump image tag runs](https://github.com/Altinn/altinn-profile-manifests/actions/workflows/ci-cd-bump-image-tag.yml)."
+            if [ -n "${url}" ]; then
+              echo "Follow it here: ${url}"
+            else
+              echo "Its run was not found. See the [Bump image tag runs](https://github.com/Altinn/altinn-profile-manifests/actions/workflows/ci-cd-bump-image-tag.yml)."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
