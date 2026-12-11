@@ -2,11 +2,13 @@ name: Code test and analysis
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - 'test/k6/**'
-      - '.github/**'
+    paths: &paths
+      - src/**
+      - test/Altinn.Profile.Tests/**
+      - .github/build-and-analyze.yml
   pull_request:
     branches: [main]
+    paths: *paths
     types: [opened, synchronize, reopened]
   workflow_dispatch:
 jobs:
