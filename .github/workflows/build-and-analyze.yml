@@ -5,6 +5,8 @@ on:
     paths: &paths
       - src/**
       - test/Altinn.Profile.Tests/**
+      - Altinn.Profile.sln
+      - dbsetup.sh
       - .github/workflows/build-and-analyze.yml
   pull_request:
     branches: [main]
