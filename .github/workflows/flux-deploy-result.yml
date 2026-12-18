@@ -1,0 +1,91 @@
+name: Flux deploy result
+
+on:
+  repository_dispatch:
+    types:
+      - Kustomization/profile-deploy.product-profile
+      - Kustomization/profile-pre-deploy.product-profile
+      - OCIRepository/manifests.product-profile
+
+run-name: >-
+  ${{ github.event.client_payload.metadata.environment }}:
+  ${{ github.event.client_payload.involvedObject.kind }}/${{ github.event.client_payload.involvedObject.name }}
+
+permissions: {}
+
+jobs:
+  read:
+    name: Read the Flux result
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      outcome: ${{ steps.result.outputs.outcome }}
+      environment: ${{ steps.result.outputs.environment }}
+      resource: ${{ steps.summary.outputs.resource }}
+    steps:
+      - name: Read the Flux result
+        id: result
+        uses: Altinn/altinn-platform/actions/flux/read-reconciliation-result@1a139b5d21adf3d2110b50f8ab70985dd9c30853 # main
+        with:
+          product: profile
+          subscriptions: >-
+            [{"environment": "at23", "cluster": "dis-core-at23-aks", "namespace": "product-profile",
+            "kustomization": "profile-deploy", "oci_repository": "manifests"},
+            {"environment": "at23", "cluster": "dis-core-at23-aks", "namespace": "product-profile",
+            "kustomization": "profile-pre-deploy"}]
+
+      - name: Record the result
+        id: summary
+        env:
+          OUTCOME: ${{ steps.result.outputs.outcome }}
+          ENVIRONMENT: ${{ steps.result.outputs.environment }}
+          REVISION: ${{ steps.result.outputs.revision }}
+          EVENT_JSON: ${{ steps.result.outputs.event_json }}
+        run: |
+          resource=$(jq -r '"\(.involvedObject.kind)/\(.involvedObject.name)"' <<< "$EVENT_JSON")
+          echo "resource=${resource}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### ${OUTCOME}: ${resource} in ${ENVIRONMENT}"
+            echo
+            echo "- Artifact: \`${REVISION:-none}\`"
+            echo
+            echo '```text'
+            jq -r '.message' <<< "$EVENT_JSON" | tr -d '`'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    name: Start the use case tests
+    needs: read
+    if: >-
+      needs.read.outputs.outcome == 'succeeded' &&
+      needs.read.outputs.resource == 'Kustomization/profile-deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the tests for the environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENVIRONMENT: ${{ needs.read.outputs.environment }}
+        run: |
+          case "$ENVIRONMENT" in
+            at22|at23) workflow=use-case-ATX.yaml ;;
+            tt02) workflow=use-case-TT02.yaml ;;
+            *) echo "No tests for ${ENVIRONMENT}."; exit 0 ;;
+          esac
+          gh workflow run "$workflow" -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          echo "Started [${workflow}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/workflows/${workflow})." >> "$GITHUB_STEP_SUMMARY"
+
+  report-failure:
+    name: Report the failed deploy
+    needs: read
+    if: needs.read.outputs.outcome == 'failed'
+    uses: ./.github/workflows/send-slack-warning.yml
+    with:
+      warning-message: Flux could not deploy Profile to ${{ needs.read.outputs.environment }}
+    secrets:
+      SLACK_WEBHOOK_URL: >-
+        ${{ (needs.read.outputs.environment == 'tt02' || needs.read.outputs.environment == 'prod')
+        && secrets.SLACK_WEBHOOK_URL_PROD || secrets.SLACK_WEBHOOK_URL_TEST }}
