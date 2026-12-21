@@ -9,9 +9,9 @@ on:
 
 # Unvalidated payload, only for display. The read job validates the event.
 run-name: >-
-  ${{ github.event.client_payload.metadata.environment }}:
-  ${{ github.event.client_payload.involvedObject.kind }}/${{ github.event.client_payload.involvedObject.name }}
-  ${{ github.event.client_payload.severity == 'error' && 'failed' || 'succeeded' }}
+  ${{ github.event.client_payload.metadata.environment
+  && format('{0}: {1}/{2} {3}', github.event.client_payload.metadata.environment, github.event.client_payload.involvedObject.kind, github.event.client_payload.involvedObject.name, github.event.client_payload.severity == 'error' && 'failed' || 'succeeded')
+  || format('Unverified event {0}', github.event.action) }}
 
 permissions: {}
 
@@ -173,18 +173,19 @@ jobs:
           COMMIT: ${{ needs.read.outputs.manifests_commit }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          # Slack reads &, < and > as markup.
+          # The core alerts webhook posts plain text: no formatting and no escaping.
+          commit="${COMMIT:0:7}"
           jq -n \
             --arg environment "${ENVIRONMENT}" \
             --arg revision "${REVISION:-none}" \
-            --arg commit "${COMMIT:0:7}" \
+            --arg commit "${commit:-none}" \
             --arg run_url "${RUN_URL}" '
-            def escape: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
             {
               text: (
                 ":white_check_mark: Profile: Flux deploy recovered in \($environment) :white_check_mark:\n" +
-                ("*Artifact:* \($revision)\n*Manifests commit:* \($commit | if . == "" then "none" else . end)" | escape) +
-                "\nWorkflow available here: \($run_url)")
+                "Artifact: \($revision)\n" +
+                "Manifests commit: \($commit)\n" +
+                "Workflow available here: \($run_url)")
             }' > slack-payload.json
 
       # Sent before the keys are deleted, so a failed send is tried again by the next success.
@@ -245,22 +246,27 @@ jobs:
       - name: Write the Slack message
         if: steps.earlier.outputs.cache-hit != 'true'
         env:
+          COMMIT: ${{ needs.read.outputs.manifests_commit }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          # Slack reads &, < and > as markup, even in a code block.
+          # The core alerts webhook posts plain text: no formatting and no escaping.
+          commit="${COMMIT:0:7}"
           jq -n \
             --arg environment "${ENVIRONMENT}" \
             --arg resource "${RESOURCE}" \
             --arg revision "${REVISION:-none}" \
+            --arg commit "${commit:-none}" \
             --arg run_url "${RUN_URL}" \
             --argjson event "${EVENT_JSON}" '
-            def escape: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
             {
               text: (
                 ":warning: Profile: Flux deploy failed in \($environment) :warning:\n" +
-                ("*Resource:* \($resource)\n*Reason:* \($event.reason)\n*Artifact:* \($revision)" | escape) +
-                "\n```" + ($event.message | gsub("`"; "") | escape | .[0:2900]) + "```" +
-                "\nWorkflow available here: \($run_url)")
+                "Resource: \($resource)\n" +
+                "Reason: \($event.reason)\n" +
+                "Artifact: \($revision)\n" +
+                "Manifests commit: \($commit)\n" +
+                "Message: \($event.message | .[0:2900])\n" +
+                "Workflow available here: \($run_url)")
             }' > slack-payload.json
 
       - name: Send the Slack message
