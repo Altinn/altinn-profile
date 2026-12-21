@@ -35,9 +35,21 @@ jobs:
           expected_sender_id: 352877119 # dis-flux-dispatch[bot]
           product: profile
           subscriptions: >-
-            [{"environment": "at23", "cluster": "dis-core-at23-aks", "namespace": "product-profile",
+            [{"environment": "at22", "cluster": "dis-core-at22-aks", "namespace": "product-profile",
+            "kustomization": "profile-deploy", "oci_repository": "manifests"},
+            {"environment": "at22", "cluster": "dis-core-at22-aks", "namespace": "product-profile",
+            "kustomization": "profile-pre-deploy"},
+            {"environment": "at23", "cluster": "dis-core-at23-aks", "namespace": "product-profile",
             "kustomization": "profile-deploy", "oci_repository": "manifests"},
             {"environment": "at23", "cluster": "dis-core-at23-aks", "namespace": "product-profile",
+            "kustomization": "profile-pre-deploy"},
+            {"environment": "tt02", "cluster": "dis-core-tt02-aks", "namespace": "product-profile",
+            "kustomization": "profile-deploy", "oci_repository": "manifests"},
+            {"environment": "tt02", "cluster": "dis-core-tt02-aks", "namespace": "product-profile",
+            "kustomization": "profile-pre-deploy"},
+            {"environment": "prod", "cluster": "dis-core-prod-aks", "namespace": "product-profile",
+            "kustomization": "profile-deploy", "oci_repository": "manifests"},
+            {"environment": "prod", "cluster": "dis-core-prod-aks", "namespace": "product-profile",
             "kustomization": "profile-pre-deploy"}]
 
       - name: Record the result
