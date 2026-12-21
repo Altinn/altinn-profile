@@ -26,6 +26,7 @@ jobs:
       revision: ${{ steps.result.outputs.revision }}
       event_json: ${{ steps.result.outputs.event_json }}
       resource: ${{ steps.summary.outputs.resource }}
+      manifests_commit: ${{ steps.summary.outputs.manifests_commit }}
     steps:
       - name: Read the Flux result
         id: result
@@ -49,22 +50,77 @@ jobs:
         run: |
           resource=$(jq -r '"\(.involvedObject.kind)/\(.involvedObject.name)"' <<< "$EVENT_JSON")
           echo "resource=${resource}" >> "$GITHUB_OUTPUT"
+          # originRevision is "/<commit>" for our artifacts, so the part before the last slash is dropped.
+          origin=$(jq -r '.metadata.originRevision // ""' <<< "$EVENT_JSON")
+          commit="${origin##*/}"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || commit=""
+          echo "manifests_commit=${commit}" >> "$GITHUB_OUTPUT"
           {
             echo "### ${OUTCOME}: ${resource} in ${ENVIRONMENT}"
             echo
             echo "- Artifact: \`${REVISION:-none}\`"
+            echo "- Reason: \`$(jq -r '.reason' <<< "$EVENT_JSON" | tr -d '`')\`"
+            echo "- Event time: \`$(jq -r '.timestamp' <<< "$EVENT_JSON" | tr -d '`')\`"
+            if [ -n "$commit" ]; then
+              echo "- Manifests commit: [${commit:0:7}](${GITHUB_SERVER_URL}/Altinn/altinn-profile-manifests/commit/${commit})"
+            fi
             echo
             echo '```text'
             jq -r '.message' <<< "$EVENT_JSON" | tr -d '`'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  test:
-    name: Start the regression tests
+  # Events can be repeated or late, so the release of the event is compared with the one the
+  # environment should run now: the image tag on main of the manifests repository.
+  release:
+    name: Check the release
     needs: read
     if: >-
       needs.read.outputs.outcome == 'succeeded' &&
       needs.read.outputs.resource == 'Kustomization/profile-deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      current: ${{ steps.release.outputs.current }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Compare the release of the event with main
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENVIRONMENT: ${{ needs.read.outputs.environment }}
+          COMMIT: ${{ needs.read.outputs.manifests_commit }}
+        run: |
+          set -o pipefail
+          if [ -z "$COMMIT" ]; then
+            echo "::error::The event has no manifests commit."
+            exit 1
+          fi
+          pin() {
+            gh api -H "Accept: application/vnd.github.raw+json" \
+              "repos/Altinn/altinn-profile-manifests/contents/manifests/image/${ENVIRONMENT}/kustomization.yaml?ref=$1" |
+              yq '.images[] | select(.name == "altinncr.azurecr.io/ghcr.io/altinn/altinn-profile") | .newTag'
+          }
+          version=$(pin "$COMMIT")
+          expected=$(pin main)
+          if [ -z "$version" ] || [ "$version" = "null" ] || [ -z "$expected" ] || [ "$expected" = "null" ]; then
+            echo "::error::Could not read the image tag of ${ENVIRONMENT} (commit: '${version}', main: '${expected}')."
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          if [ "$version" = "$expected" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+            echo "- Release: \`${version}\`, the image tag on main." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "- Release: \`${version}\`, but main has \`${expected}\` for ${ENVIRONMENT}. The tests are not started." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  test:
+    name: Start the regression tests
+    needs: [read, release]
+    if: needs.release.outputs.current == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -74,18 +130,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ENVIRONMENT: ${{ needs.read.outputs.environment }}
+          VERSION: ${{ needs.release.outputs.version }}
         run: |
           case "$ENVIRONMENT" in
             at22|at23|tt02) workflow="regression-test-${ENVIRONMENT^^}.yaml" ;;
             *) echo "No tests for ${ENVIRONMENT}."; exit 0 ;;
           esac
           gh workflow run "$workflow" -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
-          echo "Started [${workflow}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/workflows/${workflow})." >> "$GITHUB_STEP_SUMMARY"
+          echo "Started [${workflow}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/workflows/${workflow}) for \`${VERSION}\`." >> "$GITHUB_STEP_SUMMARY"
 
-  # When a deploy works again after failing, forget the earlier failure reports of the
-  # environment, so that the next failure is reported.
+  # When a deploy works again after failing, say so and forget the earlier failure reports of
+  # the environment, so that the next failure is reported.
   clear-failures:
-    name: Forget the earlier failure reports
+    name: Report the recovery and forget the earlier failure reports
     needs: read
     if: >-
       needs.read.outputs.outcome == 'succeeded' &&
@@ -98,17 +155,56 @@ jobs:
     concurrency:
       group: flux-deploy-failure-slack
       queue: max
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ENVIRONMENT: ${{ needs.read.outputs.environment }}
     steps:
+      # A key exists only for a failure that was sent to Slack, so no keys means nothing to resolve.
+      - name: Find the message keys of the environment
+        id: keys
+        run: |
+          gh cache list -R "$GITHUB_REPOSITORY" --key "flux-deploy-failure-${ENVIRONMENT}-" --limit 100 --json id --jq '.[].id' > cache-ids.txt
+          echo "count=$(wc -l < cache-ids.txt | tr -d ' ')" >> "$GITHUB_OUTPUT"
+
+      - name: Write the Slack message
+        if: steps.keys.outputs.count != '0'
+        env:
+          REVISION: ${{ needs.read.outputs.revision }}
+          COMMIT: ${{ needs.read.outputs.manifests_commit }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # Slack reads &, < and > as markup.
+          jq -n \
+            --arg environment "${ENVIRONMENT}" \
+            --arg revision "${REVISION:-none}" \
+            --arg commit "${COMMIT:0:7}" \
+            --arg run_url "${RUN_URL}" '
+            def escape: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+            {
+              text: (
+                ":white_check_mark: Profile: Flux deploy recovered in \($environment) :white_check_mark:\n" +
+                ("*Artifact:* \($revision)\n*Manifests commit:* \($commit | if . == "" then "none" else . end)" | escape) +
+                "\nWorkflow available here: \($run_url)")
+            }' > slack-payload.json
+
+      # Sent before the keys are deleted, so a failed send is tried again by the next success.
+      - name: Send the Slack message
+        if: steps.keys.outputs.count != '0'
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+        with:
+          errors: true
+          webhook-type: incoming-webhook
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_CORE_ALERTS }}
+          payload-file-path: slack-payload.json
+
       - name: Delete the message keys of the environment
         env:
-          GH_TOKEN: ${{ github.token }}
-          ENVIRONMENT: ${{ needs.read.outputs.environment }}
+          COUNT: ${{ steps.keys.outputs.count }}
         run: |
-          ids=$(gh cache list -R "$GITHUB_REPOSITORY" --key "flux-deploy-failure-${ENVIRONMENT}-" --limit 100 --json id --jq '.[].id')
-          for id in $ids; do
+          while read -r id; do
             gh cache delete "$id" -R "$GITHUB_REPOSITORY"
-          done
-          echo "Deleted $(wc -w <<< "$ids") failure message keys for ${ENVIRONMENT}." >> "$GITHUB_STEP_SUMMARY"
+          done < cache-ids.txt
+          echo "Deleted ${COUNT} failure message keys for ${ENVIRONMENT}." >> "$GITHUB_STEP_SUMMARY"
 
   report-failure:
     name: Report the failed deploy
