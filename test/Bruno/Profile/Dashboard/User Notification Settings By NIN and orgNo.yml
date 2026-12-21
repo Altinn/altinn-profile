@@ -1,0 +1,76 @@
+info:
+  name: User Notification Settings By Nin And OrgNo
+  type: http
+  seq: 10
+
+http:
+  method: GET
+  url: "{{ProfileBaseAddress}}/api/v1/dashboard/users/organizations/{{Party_OrgNo}}/notificationsettings"
+  headers:
+    - name: NationalIdentityNumber
+      value: "{{AuthN_Pid}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: await bru.runRequest("TokenGenerator/Application Owner Profile scope")
+    - type: tests
+      code: |-
+        test("should return 200 OK", function() {
+          expect(res.getStatus()).to.equal(200);
+        });
+
+        test("should have the expected fields", function() {
+          const body = res.getBody();
+          expect(body).to.have.property('organizationNumber');
+          expect(body.hasContactInformation).to.be.a('boolean');
+          expect(body.onlyForSelectedServices).to.be.a('boolean');
+          expect(body.resourceIncludeList).to.be.an('array');
+        });
+
+        test("onlyForSelectedServices should match resourceIncludeList", function() {
+          const body = res.getBody();
+          expect(body.onlyForSelectedServices).to.equal(body.resourceIncludeList.length > 0);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: |
+  # Get a user's notification settings for an organization
+
+  Tells whether a given user has enabled "Notifications only for selected services" ("Varsel kun for enkelttjenester") for a given organization, and which services are selected.
+
+  ## Authentication
+
+  Requires Dashboard Maskinporten scope: `altinn:profile.support.admin`
+
+  ## Parameters
+
+  Both values come from the selected environment (`Party_OrgNo` and `AuthN_Pid`), so the user/organization pair should be one that exists there.
+
+  - `organizationNumber` (path): 9-digit organization number
+  - `NationalIdentityNumber` (header): 11-digit NIN / SSN of the user
+
+  ## Response Example
+
+  ```json
+  {
+    "organizationNumber": "314249158",
+    "hasContactInformation": true,
+    "onlyForSelectedServices": true,
+    "resourceIncludeList": ["urn:altinn:resource:app_example"]
+  }
+  ```
+
+  ## Status Codes
+
+  - **200 OK**: Settings retrieved. `hasContactInformation` is false if the user has no contact information registered for the organization.
+  - **400 Bad Request**: Invalid NIN header or organization number
+  - **403 Forbidden**: Missing required scope
+  - **404 Not Found**: User (or a person without an Altinn user) or organization not found

@@ -89,5 +89,16 @@
         /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
         /// <returns>Read-only list of user contact information with identity, or an empty list if none found</returns>
         Task<IReadOnlyList<UserPartyContactInfoWithIdentity>> GetContactInformationByPhoneNumberAsync(string phoneNumber, string countryCode, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Retrieves how the given user has configured professional notifications for the given organization,
+        /// including whether notifications are limited to selected services.
+        /// Used by the Support Dashboard.
+        /// </summary>
+        /// <param name="nationalIdentityNumber">The national identity number (SSN/D-number) of the user.</param>
+        /// <param name="organizationNumber">The organization number of the party.</param>
+        /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
+        /// <returns>The notification settings, or null if the user or the organization could not be found.</returns>
+        Task<UserOrganizationNotificationSettings?> GetNotificationSettingsByNationalIdentityNumberAndOrganizationNumberAsync(string nationalIdentityNumber, string organizationNumber, CancellationToken cancellationToken);
     }
 }
