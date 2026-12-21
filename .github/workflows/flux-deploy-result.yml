@@ -55,7 +55,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   test:
-    name: Start the use case tests
+    name: Start the regression tests
     needs: read
     if: >-
       needs.read.outputs.outcome == 'succeeded' &&
@@ -65,14 +65,13 @@ jobs:
     permissions:
       actions: write
     steps:
-      - name: Start the tests for the environment
+      - name: Start the regression tests for the environment
         env:
           GH_TOKEN: ${{ github.token }}
           ENVIRONMENT: ${{ needs.read.outputs.environment }}
         run: |
           case "$ENVIRONMENT" in
-            at22|at23) workflow=use-case-ATX.yaml ;;
-            tt02) workflow=use-case-TT02.yaml ;;
+            at22|at23|tt02) workflow="regression-test-${ENVIRONMENT^^}.yaml" ;;
             *) echo "No tests for ${ENVIRONMENT}."; exit 0 ;;
           esac
           gh workflow run "$workflow" -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
