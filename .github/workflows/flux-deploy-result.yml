@@ -7,9 +7,11 @@ on:
       - Kustomization/profile-pre-deploy.product-profile
       - OCIRepository/manifests.product-profile
 
+# Unvalidated payload, only for display. The read job validates the event.
 run-name: >-
   ${{ github.event.client_payload.metadata.environment }}:
   ${{ github.event.client_payload.involvedObject.kind }}/${{ github.event.client_payload.involvedObject.name }}
+  ${{ github.event.client_payload.severity == 'error' && 'failed' || 'succeeded' }}
 
 permissions: {}
 
@@ -21,12 +23,15 @@ jobs:
     outputs:
       outcome: ${{ steps.result.outputs.outcome }}
       environment: ${{ steps.result.outputs.environment }}
+      revision: ${{ steps.result.outputs.revision }}
+      event_json: ${{ steps.result.outputs.event_json }}
       resource: ${{ steps.summary.outputs.resource }}
     steps:
       - name: Read the Flux result
         id: result
         uses: Altinn/altinn-platform/actions/flux/read-reconciliation-result@1a139b5d21adf3d2110b50f8ab70985dd9c30853 # main
         with:
+          expected_sender_id: 352877119 # dis-flux-dispatch[bot]
           product: profile
           subscriptions: >-
             [{"environment": "at23", "cluster": "dis-core-at23-aks", "namespace": "product-profile",
@@ -77,14 +82,109 @@ jobs:
           gh workflow run "$workflow" -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
           echo "Started [${workflow}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/workflows/${workflow})." >> "$GITHUB_STEP_SUMMARY"
 
+  # When a deploy works again after failing, forget the earlier failure reports of the
+  # environment, so that the next failure is reported.
+  clear-failures:
+    name: Forget the earlier failure reports
+    needs: read
+    if: >-
+      needs.read.outputs.outcome == 'succeeded' &&
+      needs.read.outputs.resource == 'Kustomization/profile-deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    # Not while a failure is being reported.
+    concurrency:
+      group: flux-deploy-failure-slack
+      queue: max
+    steps:
+      - name: Delete the message keys of the environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENVIRONMENT: ${{ needs.read.outputs.environment }}
+        run: |
+          ids=$(gh cache list -R "$GITHUB_REPOSITORY" --key "flux-deploy-failure-${ENVIRONMENT}-" --limit 100 --json id --jq '.[].id')
+          for id in $ids; do
+            gh cache delete "$id" -R "$GITHUB_REPOSITORY"
+          done
+          echo "Deleted $(wc -w <<< "$ids") failure message keys for ${ENVIRONMENT}." >> "$GITHUB_STEP_SUMMARY"
+
   report-failure:
     name: Report the failed deploy
     needs: read
     if: needs.read.outputs.outcome == 'failed'
-    uses: ./.github/workflows/send-slack-warning.yml
-    with:
-      warning-message: Flux could not deploy Profile to ${{ needs.read.outputs.environment }}
-    secrets:
-      SLACK_WEBHOOK_URL: >-
-        ${{ (needs.read.outputs.environment == 'tt02' || needs.read.outputs.environment == 'prod')
-        && secrets.SLACK_WEBHOOK_URL_PROD || secrets.SLACK_WEBHOOK_URL_TEST }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    # One report at a time, so two reports of the same failure cannot both miss the key below.
+    concurrency:
+      group: flux-deploy-failure-slack
+      queue: max
+    env:
+      ENVIRONMENT: ${{ needs.read.outputs.environment }}
+      RESOURCE: ${{ needs.read.outputs.resource }}
+      REVISION: ${{ needs.read.outputs.revision }}
+      EVENT_JSON: ${{ needs.read.outputs.event_json }}
+    steps:
+      # Flux sends a failure again at every retry. One message per environment, resource,
+      # artifact, reason and 2 hours. The text is not in the key, because it holds durations.
+      # A successful deploy clears the keys of its environment (clear-failures).
+      - name: Make the message key
+        id: key
+        run: |
+          reason=$(jq -r '.reason' <<< "${EVENT_JSON}")
+          id=$(printf '%s|%s' "${REVISION}" "${reason}" | sha256sum | cut -c1-16)
+          period=$(( $(date -u +%s) / 7200 ))
+          echo "key=flux-deploy-failure-${ENVIRONMENT}-${RESOURCE//\//-}-${id}-${period}" >> "$GITHUB_OUTPUT"
+
+      - name: Look for an earlier message
+        id: earlier
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .flux-deploy-failure
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+
+      - name: Write the Slack message
+        if: steps.earlier.outputs.cache-hit != 'true'
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # Slack reads &, < and > as markup, even in a code block.
+          jq -n \
+            --arg environment "${ENVIRONMENT}" \
+            --arg resource "${RESOURCE}" \
+            --arg revision "${REVISION:-none}" \
+            --arg run_url "${RUN_URL}" \
+            --argjson event "${EVENT_JSON}" '
+            def escape: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+            {
+              text: (
+                ":warning: Profile: Flux deploy failed in \($environment) :warning:\n" +
+                ("*Resource:* \($resource)\n*Reason:* \($event.reason)\n*Artifact:* \($revision)" | escape) +
+                "\n```" + ($event.message | gsub("`"; "") | escape | .[0:2900]) + "```" +
+                "\nWorkflow available here: \($run_url)")
+            }' > slack-payload.json
+
+      - name: Send the Slack message
+        if: steps.earlier.outputs.cache-hit != 'true'
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+        with:
+          errors: true
+          webhook-type: incoming-webhook
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_CORE_ALERTS }}
+          payload-file-path: slack-payload.json
+
+      - name: Remember the message
+        if: steps.earlier.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .flux-deploy-failure
+          date -u +%Y-%m-%dT%H:%M:%SZ > .flux-deploy-failure/sent-at
+
+      - name: Save the message key
+        if: steps.earlier.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .flux-deploy-failure
+          key: ${{ steps.key.outputs.key }}
