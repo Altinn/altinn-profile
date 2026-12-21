@@ -1,0 +1,20 @@
+name: Regression test - TT02
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: regression-test-TT02
+  cancel-in-progress: false
+
+jobs:
+  tt02:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/regression-test.yml
+    with:
+      environment: TT02
+      slack-channel: prod
+    secrets: inherit

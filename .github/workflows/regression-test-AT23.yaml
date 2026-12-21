@@ -1,0 +1,20 @@
+name: Regression test - AT23
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: regression-test-AT23
+  cancel-in-progress: false
+
+jobs:
+  at23:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/regression-test.yml
+    with:
+      environment: AT23
+      slack-channel: test
+    secrets: inherit
