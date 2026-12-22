@@ -23,6 +23,7 @@ using Altinn.Profile.Health;
 using Altinn.Profile.Integrations;
 using Altinn.Profile.Integrations.Extensions;
 using Altinn.Profile.Middleware;
+using Altinn.Profile.Swagger;
 
 using AltinnCore.Authentication.JwtCookie;
 
@@ -33,10 +34,12 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Logging;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
@@ -234,6 +237,8 @@ void ConfigureServices(IServiceCollection services, IConfiguration config)
     services.AddMaskinportenClient(config);
     services.AddProblemDetails();
 
+    services.AddTransient<ISerializerDataContractResolver>(provider => new OptionalDataContractResolver(
+        new JsonSerializerDataContractResolver(provider.GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions)));
     services.AddSwaggerGen(swaggerGenOptions => AddSwaggerGen(swaggerGenOptions));
 
     services.SetupLeasing();
