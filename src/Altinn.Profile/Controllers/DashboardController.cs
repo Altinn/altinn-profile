@@ -294,6 +294,50 @@ public class DashboardUserContactInformationController(
         return Ok(responses);
     }
 
+    /// <summary>
+    /// Endpoint that retrieves how a given user has configured professional notifications for a given organization,
+    /// including whether the user has enabled "Notifications only for selected services".
+    /// </summary>
+    /// <param name="organizationNumber">The organization number to retrieve notification settings for</param>
+    /// <param name="nationalIdentityNumber">The National Identity Number of the user, provided as a header</param>
+    /// <param name="cancellationToken">Cancellation token for the operation</param>
+    /// <returns>Returns the notification settings the user has for the organization</returns>
+    /// <response code="200">Successfully retrieved notification settings. If the user has no contact information for the organization, <c>hasContactInformation</c> is false.</response>
+    /// <response code="400">Invalid request parameters (model validation failed).</response>
+    /// <response code="403">Caller does not have the required Dashboard Maskinporten scope (altinn:profile.support.admin).</response>
+    /// <response code="404">The user or the organization could not be found.</response>
+    [HttpGet("users/organizations/{organizationNumber}/notificationsettings")]
+    [ProducesResponseType(typeof(DashboardUserOrganizationNotificationSettingsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DashboardUserOrganizationNotificationSettingsResponse>> GetNotificationSettingsByNationalIdentityNumberAndOrgNumber(
+        [FromRoute, RegularExpression(@"^\d{9}$", ErrorMessage = "The organization number is not valid. It must contain exactly 9 digits")] string organizationNumber,
+        [FromHeader(Name = "NationalIdentityNumber"), Required, RegularExpression(@"^\d{11}$", ErrorMessage = "The National Identity Number is not valid. It must contain exactly 11 digits")] string nationalIdentityNumber,
+        CancellationToken cancellationToken)
+    {
+        if (!ModelState.IsValid)
+        {
+            return ValidationProblem(ModelState);
+        }
+
+        var settings = await _professionalNotificationsService
+            .GetNotificationSettingsByNationalIdentityNumberAndOrganizationNumberAsync(nationalIdentityNumber, organizationNumber, cancellationToken);
+
+        if (settings is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(new DashboardUserOrganizationNotificationSettingsResponse
+        {
+            OrganizationNumber = settings.OrganizationNumber,
+            HasContactInformation = settings.HasContactInformation,
+            OnlyForSelectedServices = settings.OnlyForSelectedServices,
+            ResourceIncludeList = [.. settings.ResourceIncludeList],
+        });
+    }
+
     private static List<DashboardUserContactInformationResponse> MapContactInfosToResponses(IEnumerable<UserPartyContactInfoWithIdentity> contactInfos)
     {
         return
